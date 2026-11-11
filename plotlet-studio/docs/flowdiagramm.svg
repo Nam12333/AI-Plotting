@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 830" width="1200" height="830" font-family="Segoe UI, system-ui, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#3b4252"/>
+    </marker>
+    <marker id="arrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2f6bff"/>
+    </marker>
+    <style>
+      .lane-app { fill: #eef3ff; stroke: #c9d7ff; }
+      .lane-fw { fill: #fff4e8; stroke: #f3d3ae; }
+      .box { fill: #ffffff; stroke: #3b4252; stroke-width: 1.4; }
+      .box-app { fill: #ffffff; stroke: #2f6bff; stroke-width: 1.6; }
+      .box-fw { fill: #ffffff; stroke: #d9822b; stroke-width: 1.6; }
+      .box-side { fill: #f7f7f9; stroke: #8a93a6; stroke-width: 1.2; stroke-dasharray: 5 4; }
+      .dia { fill: #fff9db; stroke: #b08900; stroke-width: 1.4; }
+      .t { font-size: 15px; font-weight: 600; fill: #1b1f27; }
+      .s { font-size: 12.5px; fill: #4b5563; }
+      .lab { font-size: 12.5px; font-weight: 600; fill: #3b4252; }
+      .head { font-size: 17px; font-weight: 700; }
+      .ln { stroke: #3b4252; stroke-width: 1.5; fill: none; }
+      .lnB { stroke: #2f6bff; stroke-width: 1.8; fill: none; }
+      .lnD { stroke: #8a93a6; stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="830" fill="#ffffff"/>
+
+  <!-- Bahnen -->
+  <rect class="lane-app" x="10" y="10" width="600" height="810" rx="14"/>
+  <rect class="lane-fw" x="625" y="10" width="565" height="810" rx="14"/>
+  <text class="head" x="30" y="40" fill="#2f6bff">Plotlet Studio · Browser (JavaScript)</text>
+  <text class="head" x="645" y="40" fill="#b8661a">Plotter · Arduino Nano (Firmware)</text>
+
+  <!-- Hardware-Notiz -->
+  <rect class="box-side" x="680" y="70" width="460" height="150" rx="10"/>
+  <text class="t" x="700" y="98">Hardware</text>
+  <text class="s" x="700" y="124">• X-Achse: 28BYJ-48 + ULN2003 an D6–D9 (Zahnstange)</text>
+  <text class="s" x="700" y="146">• Y-Achse: 2× 28BYJ-48 parallel an D2–D5 (Zahnräder)</text>
+  <text class="s" x="700" y="168">• Z-Achse: Servo SG90 an D10 (oben 90°, unten 26°)</text>
+  <text class="s" x="700" y="190">• 12 V / 1 A für Motoren, USB für Arduino &amp; Daten</text>
+  <text class="s" x="700" y="210">• Arbeitsbereich 1600 × 1000 Schritte ≈ 152 × 95 mm</text>
+
+  <!-- Linke Spalte: Ablauf im Browser -->
+  <rect class="box-app" x="50" y="64" width="360" height="52" rx="26"/>
+  <text class="t" x="230" y="86" text-anchor="middle">Eingabe</text>
+  <text class="s" x="230" y="105" text-anchor="middle">SVG · Foto · Text · Muster · JSON</text>
+
+  <rect class="box-app" x="50" y="140" width="360" height="52" rx="8"/>
+  <text class="t" x="230" y="162" text-anchor="middle">Import &amp; Umwandlung</text>
+  <text class="s" x="230" y="181" text-anchor="middle">SVG-Parser · Kanten/Schraffur · Hershey-Schrift</text>
+
+  <rect class="box-app" x="50" y="216" width="360" height="52" rx="8"/>
+  <text class="t" x="230" y="238" text-anchor="middle">Gestalten</text>
+  <text class="s" x="230" y="257" text-anchor="middle">Objekte verschieben, skalieren, drehen</text>
+
+  <rect class="box-app" x="50" y="292" width="360" height="52" rx="8"/>
+  <text class="t" x="230" y="314" text-anchor="middle">Pfad-Optimierung</text>
+  <text class="s" x="230" y="333" text-anchor="middle">Zuschneiden → Vereinfachen → Reihenfolge → Lücken</text>
+
+  <rect class="box-app" x="50" y="368" width="360" height="52" rx="8"/>
+  <text class="t" x="230" y="390" text-anchor="middle">Befehle erzeugen</text>
+  <text class="s" x="230" y="409" text-anchor="middle">l&lt;dx&gt;,&lt;dy&gt; (Schritte) · Z&lt;Winkel&gt;</text>
+
+  <rect class="box-app" x="50" y="444" width="360" height="52" rx="8"/>
+  <text class="t" x="230" y="466" text-anchor="middle">Befehl senden, auf Antwort warten</text>
+  <text class="s" x="230" y="485" text-anchor="middle">immer genau ein Befehl unterwegs</text>
+
+  <polygon class="dia" points="230,520 340,560 230,600 120,560"/>
+  <text class="t" x="230" y="565" text-anchor="middle">Antwort?</text>
+
+  <polygon class="dia" points="230,630 340,670 230,710 120,670"/>
+  <text class="t" x="230" y="667" text-anchor="middle">Weitere</text>
+  <text class="t" x="230" y="685" text-anchor="middle">Befehle?</text>
+
+  <rect class="box-app" x="50" y="745" width="360" height="52" rx="26"/>
+  <text class="t" x="230" y="767" text-anchor="middle">Fertig</text>
+  <text class="s" x="230" y="786" text-anchor="middle">Stift hoch, zurück zum Nullpunkt</text>
+
+  <!-- Seitenkästen -->
+  <rect class="box-side" x="440" y="368" width="150" height="52" rx="8"/>
+  <text class="t" x="515" y="390" text-anchor="middle">Export</text>
+  <text class="s" x="515" y="409" text-anchor="middle">.txt · .svg · Simulator</text>
+
+  <rect class="box-side" x="440" y="534" width="150" height="52" rx="8"/>
+  <text class="t" x="515" y="556" text-anchor="middle">Pause</text>
+  <text class="s" x="515" y="575" text-anchor="middle">fortsetzen ab Befehl N</text>
+
+  <!-- Pfeile links -->
+  <path class="ln" d="M230 116 V140" marker-end="url(#arr)"/>
+  <path class="ln" d="M230 192 V216" marker-end="url(#arr)"/>
+  <path class="ln" d="M230 268 V292" marker-end="url(#arr)"/>
+  <path class="ln" d="M230 344 V368" marker-end="url(#arr)"/>
+  <path class="ln" d="M230 420 V444" marker-end="url(#arr)"/>
+  <path class="ln" d="M230 496 V520" marker-end="url(#arr)"/>
+  <path class="ln" d="M230 600 V630" marker-end="url(#arr)"/>
+  <text class="lab" x="240" y="620">OK</text>
+  <path class="ln" d="M230 710 V745" marker-end="url(#arr)"/>
+  <text class="lab" x="240" y="731">nein</text>
+  <!-- Schleife: weitere Befehle -->
+  <path class="ln" d="M120 670 H30 V470 H50" marker-end="url(#arr)"/>
+  <text class="lab" x="36" y="660">ja</text>
+  <!-- Timeout / ERR -->
+  <path class="ln" d="M340 560 H440" marker-end="url(#arr)"/>
+  <text class="lab" x="350" y="550">Timeout / ERR</text>
+  <!-- Export -->
+  <path class="lnD" d="M410 394 H440" marker-end="url(#arr)"/>
+
+  <!-- Rechte Spalte: Firmware -->
+  <rect class="box-fw" x="720" y="444" width="380" height="52" rx="8"/>
+  <text class="t" x="910" y="466" text-anchor="middle">Zeile empfangen</text>
+  <text class="s" x="910" y="485" text-anchor="middle">Seriell 115200 Baud bis „\n“</text>
+
+  <polygon class="dia" points="910,520 1010,560 910,600 810,560"/>
+  <text class="t" x="910" y="565" text-anchor="middle">Befehl?</text>
+
+  <rect class="box-fw" x="650" y="630" width="235" height="62" rx="8"/>
+  <text class="t" x="767" y="653" text-anchor="middle">Bewegen</text>
+  <text class="s" x="767" y="672" text-anchor="middle">Bresenham, X + Y gleichzeitig</text>
+  <text class="s" x="767" y="687" text-anchor="middle">3 ms je Phase → 28BYJ-48</text>
+
+  <rect class="box-fw" x="935" y="630" width="235" height="62" rx="8"/>
+  <text class="t" x="1052" y="653" text-anchor="middle">Stift</text>
+  <text class="s" x="1052" y="672" text-anchor="middle">Servo auf Winkel fahren</text>
+  <text class="s" x="1052" y="687" text-anchor="middle">200 ms warten</text>
+
+  <rect class="box-fw" x="720" y="745" width="380" height="52" rx="8"/>
+  <text class="t" x="910" y="767" text-anchor="middle">„OK“ zurücksenden</text>
+  <text class="s" x="910" y="786" text-anchor="middle">unbekannter Befehl → „ERR“</text>
+
+  <path class="ln" d="M910 496 V520" marker-end="url(#arr)"/>
+  <path class="ln" d="M810 560 H767 V630" marker-end="url(#arr)"/>
+  <text class="lab" x="740" y="552">l</text>
+  <path class="ln" d="M1010 560 H1052 V630" marker-end="url(#arr)"/>
+  <text class="lab" x="1062" y="552">Z</text>
+  <path class="ln" d="M767 692 V745" marker-end="url(#arr)"/>
+  <path class="ln" d="M1052 692 V745" marker-end="url(#arr)"/>
+
+  <!-- Kommunikation zwischen den Bahnen -->
+  <path class="lnB" d="M410 458 H720" marker-end="url(#arrB)"/>
+  <text class="lab" x="452" y="450" fill="#2f6bff">l120,-40  /  Z26</text>
+  <path class="lnB" d="M720 771 H612 V484 H410" marker-end="url(#arrB)"/>
+  <text class="lab" x="618" y="760" fill="#2f6bff">OK</text>
+</svg>

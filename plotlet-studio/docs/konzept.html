@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Plotlet Studio Konzept</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff; color: #1b1f27; font: 15px/1.5 "Segoe UI", system-ui, Arial, sans-serif; }
+  .page { width: 1240px; padding: 44px 56px 48px; }
+  header { display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 3px solid #2f6bff; padding-bottom: 14px; margin-bottom: 22px; }
+  h1 { margin: 0; font-size: 32px; letter-spacing: -0.5px; }
+  h1 span { color: #2f6bff; }
+  .sub { color: #6b7280; font-size: 15px; }
+  h2 { font-size: 18px; margin: 26px 0 10px; color: #2f6bff; }
+  h2 b { display: inline-block; width: 26px; height: 26px; line-height: 26px; text-align: center; border-radius: 50%; background: #2f6bff; color: #fff; font-size: 14px; margin-right: 8px; }
+  p { margin: 0 0 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; background: #f2f5fb; font-weight: 600; }
+  th, td { padding: 7px 10px; border-bottom: 1px solid #e3e7ee; vertical-align: top; }
+  code { font-family: Consolas, ui-monospace, monospace; background: #f2f5fb; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+  .layers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .layer { border: 1.5px solid #c9d7ff; border-radius: 12px; padding: 12px 14px; background: #f7f9ff; }
+  .layer.fw { border-color: #f3d3ae; background: #fffaf3; }
+  .layer.hw { border-color: #d5d9e0; background: #f8f9fb; }
+  .layer h3 { margin: 0 0 4px; font-size: 16px; }
+  .layer .tech { color: #6b7280; font-size: 13px; margin-bottom: 6px; }
+  .layer ul { margin: 0; padding-left: 18px; font-size: 14px; }
+  .flow img { width: 100%; border: 1px solid #e3e7ee; border-radius: 12px; }
+  footer { margin-top: 24px; color: #8a93a6; font-size: 12.5px; border-top: 1px solid #e3e7ee; padding-top: 10px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div>
+      <h1>Plotlet <span>Studio</span> – Technisches Konzept</h1>
+      <div class="sub">Web-Steuerung für einen selbstgebauten Postkarten-Stiftplotter (Nachbau von plotlet)</div>
+    </div>
+  </header>
+
+  <h2><b>1</b>Ziel</h2>
+  <p>Zeichnungen, Texte und Fotos sollen mit einem 3D-gedruckten Stiftplotter auf Postkarten gezeichnet werden. Die Bedienung läuft vollständig im Browser, ohne Installation. Gestalten, Pfadoptimierung und Steuerung des Plotters liegen in einer Oberfläche.</p>
+
+  <h2><b>2</b>Systemaufbau</h2>
+  <div class="layers">
+    <div class="layer">
+      <h3>Web-App</h3>
+      <div class="tech">HTML · CSS · JavaScript · Web Serial / Bluetooth</div>
+      <ul><li>Import und Umwandlung in Linien</li><li>Gestalten auf der Postkarte</li><li>Pfadoptimierung und Befehle</li><li>Senden, Fortschritt, Pause und Fortsetzen</li></ul>
+    </div>
+    <div class="layer fw">
+      <h3>Firmware</h3>
+      <div class="tech">Arduino Nano · C++</div>
+      <ul><li>Befehlszeilen empfangen</li><li>Bresenham-Schritte für X und Y gleichzeitig</li><li>Servo für den Stift</li><li>Quittung mit <code>OK</code> bzw. <code>ERR</code></li></ul>
+    </div>
+    <div class="layer hw">
+      <h3>Hardware</h3>
+      <div class="tech">3D-Druck · 12 V / 1 A</div>
+      <ul><li>X: 28BYJ-48 + ULN2003, Zahnstange</li><li>Y: 2× 28BYJ-48, Zahnräder</li><li>Z: Servo SG90 (90° oben / 26° unten)</li><li>Arbeitsbereich ≈ 152 × 95 mm</li></ul>
+    </div>
+  </div>
+
+  <h2><b>3</b>Ablauf</h2>
+  <div class="flow"><img src="flowdiagramm.svg" alt="Flussdiagramm"></div>
+
+  <div class="grid">
+    <div>
+      <h2><b>4</b>Protokoll (USB-Seriell, 115200 Baud)</h2>
+      <table>
+        <tr><th>Befehl</th><th>Bedeutung</th><th>Antwort</th></tr>
+        <tr><td><code>l&lt;dx&gt;,&lt;dy&gt;</code></td><td>relative Bewegung in Schritten, z. B. <code>l120,-40</code></td><td><code>OK</code></td></tr>
+        <tr><td><code>Z&lt;winkel&gt;</code></td><td>Servo auf 0–180°, <code>Z26</code> unten, <code>Z90</code> oben</td><td><code>OK</code></td></tr>
+        <tr><td>sonstiges</td><td>unbekannter Befehl</td><td><code>ERR</code></td></tr>
+      </table>
+      <p style="margin-top:8px">Immer nur ein Befehl ist unterwegs. Der nächste wird erst nach <code>OK</code> gesendet.</p>
+    </div>
+    <div>
+      <h2><b>5</b>Kennwerte</h2>
+      <table>
+        <tr><th>Größe</th><th>Wert</th></tr>
+        <tr><td>Arbeitsbereich</td><td>1600 × 1000 Schritte (≈ 10,5 Schritte/mm)</td></tr>
+        <tr><td>Motortakt</td><td>3 ms je Phase → 12 ms je Schritt</td></tr>
+        <tr><td>Stiftbewegung</td><td>200 ms Wartezeit</td></tr>
+        <tr><td>Plotzeit der Beispiele (Zeitschätzung der App)</td><td>Totoro einfach ≈ 4 min, mit Landschaft ≈ 22 min</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <h2><b>6</b>Verarbeitungsschritte in der Web-App</h2>
+  <table>
+    <tr><th style="width:22%">Schritt</th><th>Verfahren</th></tr>
+    <tr><td>SVG-Import</td><td>eigener Pfad-Parser (inkl. Bögen, Transformationen, <code>&lt;use&gt;</code>), optional Verdeckung durch gefüllte Flächen</td></tr>
+    <tr><td>Foto → Linien</td><td>Tonwertkorrektur, Canny-Kantenerkennung mit Linienverfolgung, Schraffur in Tonstufen, Wellenlinien oder Spirale, ovale Portrait-Maske</td></tr>
+    <tr><td>Optimierung</td><td>Zuschneiden auf den sicheren Bereich → Ramer-Douglas-Peucker → Reihenfolge (nächster Nachbar, Rasterindex) → Lücken überbrücken</td></tr>
+    <tr><td>Befehle</td><td>ganzzahlige Schritte aus absoluten Positionen, dadurch keine Rundungsfehler; lange Strecken werden aufgeteilt</td></tr>
+  </table>
+
+  <h2><b>7</b>Risiken und Maßnahmen</h2>
+  <table>
+    <tr><th style="width:24%">Problem</th><th style="width:34%">Ursache</th><th>Maßnahme</th></tr>
+    <tr><td>Linien fehlen</td><td>zu wenig Andruck, Servo hält nicht</td><td>Winkel in der App feinjustieren, Gewicht am Stift, Elko am Servo</td></tr>
+    <tr><td>Rahmen hebt ab</td><td>Servo drückt den Stift starr nach unten</td><td>Servo nur loslassen lassen, Ballast auf den Rahmen, Zahnräder fester ansetzen</td></tr>
+    <tr><td>Verzerrte Zeichnung</td><td>Schrittverluste bei hohem Tempo</td><td><code>STEP_DELAY</code> erhöhen, mit dem Kalibrier-Quadrat prüfen</td></tr>
+    <tr><td>Plot hängt</td><td>Neustart des Controllers durch Spannungseinbruch</td><td>Zeitüberschreitung erkennen, pausieren, ab Befehl N fortsetzen</td></tr>
+  </table>
+
+  <footer>Plotlet Studio · basiert auf plotlet von Lingdong Huang (MIT-Lizenz)</footer>
+</div>
+</body>
+</html>

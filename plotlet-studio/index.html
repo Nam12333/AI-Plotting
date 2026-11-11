@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Plotlet Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f6bff'/%3E%3Cpath d='M7 23 C11 9 15 9 17 16 S23 23 25 9' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><path d="M7 23 C11 9 15 9 17 16 S23 23 25 9" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
+      <span>Plotlet <b>Studio</b></span>
+    </div>
+    <div class="topbar-mid">
+      <button class="btn ghost" id="btnUndo" title="Rückgängig (Strg+Z)">↶</button>
+      <button class="btn ghost" id="btnRedo" title="Wiederholen (Strg+Y)">↷</button>
+      <span class="sep"></span>
+      <button class="btn ghost" id="btnOpenProject" title="Projekt öffnen">Öffnen</button>
+      <button class="btn ghost" id="btnSaveProject" title="Projekt speichern">Speichern</button>
+      <div class="dropdown">
+        <button class="btn ghost" id="btnExport">Export ▾</button>
+        <div class="menu" id="exportMenu">
+          <button data-export="cmd">Befehle (.txt)</button>
+          <button data-export="svg">Pfade als SVG</button>
+          <button data-export="json">Polylinien (.json)</button>
+        </div>
+      </div>
+      <button class="btn ghost danger-text" id="btnClear" title="Alle Objekte entfernen">Leeren</button>
+    </div>
+    <div class="topbar-right">
+      <div class="conn">
+        <span class="dot" id="connDot"></span>
+        <span id="connLabel">Nicht verbunden</span>
+      </div>
+      <select id="connType" class="select">
+        <option value="serial">USB (Seriell)</option>
+        <option value="ble">Bluetooth (BLE)</option>
+        <option value="sim">Simulator</option>
+      </select>
+      <button class="btn primary" id="btnConnect">Verbinden</button>
+      <button class="btn ghost icon" id="btnTheme" title="Hell/Dunkel umschalten">◐</button>
+    </div>
+  </header>
+
+  <div class="banner" id="banner" hidden></div>
+
+  <main class="layout">
+    <!-- Linke Seitenleiste -->
+    <aside class="panel left">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="add">Hinzufügen</button>
+        <button class="tab" data-tab="obj">Objekt</button>
+        <button class="tab" data-tab="settings">Maschine</button>
+      </nav>
+
+      <section class="tabpane active" data-pane="add">
+        <div class="drop" id="dropZone">
+          <div class="drop-icon">⇪</div>
+          <div><b>Datei hierher ziehen</b> oder <button class="link" id="btnPickFile">auswählen</button></div>
+          <div class="hint">SVG · .hlr.svg · JSON-Polylinien · Bilder (PNG/JPG) · TXT</div>
+          <input type="file" id="fileInput" accept=".svg,.json,.txt,image/*" multiple hidden>
+        </div>
+        <label class="check"><input type="checkbox" id="optOcclude"> Gefüllte SVG-Flächen verdecken dahinterliegende Linien</label>
+        <label class="check"><input type="checkbox" id="optFitOnImport" checked> Beim Import in den Arbeitsbereich einpassen</label>
+
+        <details class="card" open>
+          <summary>Foto → Portrait</summary>
+          <div class="hint">Macht aus einem Foto eine Linienzeichnung: Konturen von Gesicht und Haaren plus leichte Schatten, mit ovaler Maske. Stil und Details danach im Reiter „Objekt“ anpassen.</div>
+          <button class="btn block primary" id="btnPortrait" style="margin-top:8px">Foto auswählen …</button>
+          <input type="file" id="portraitInput" accept="image/*" hidden>
+          <div class="hint" style="margin-top:6px">Tipp: helles, gleichmäßiges Licht, ruhiger Hintergrund, Gesicht füllt das Bild.</div>
+        </details>
+
+        <details class="card">
+          <summary>Text</summary>
+          <textarea id="txtInput" rows="4" placeholder="Liebe Grüße aus …">Grüße vom Plotlet!</textarea>
+          <div class="row3">
+            <label>Höhe (mm)<input type="number" id="txtSize" value="8" min="1" step="0.5"></label>
+            <label>Zeilenabst.<input type="number" id="txtLine" value="1.6" min="0.8" step="0.1"></label>
+            <label>Ausrichtung
+              <select id="txtAlign"><option value="left">Links</option><option value="center">Mitte</option><option value="right">Rechts</option></select>
+            </label>
+          </div>
+          <button class="btn block" id="btnAddText">Text hinzufügen</button>
+        </details>
+
+        <details class="card">
+          <summary>Muster &amp; Testbilder</summary>
+          <div class="row2">
+            <label>Muster<select id="patName"></select></label>
+            <label><span id="patParamLabel">Parameter</span><input type="number" id="patParam"></label>
+          </div>
+          <button class="btn block" id="btnAddPattern">Muster hinzufügen</button>
+        </details>
+
+        <details class="card">
+          <summary>Polylinien einfügen (JSON)</summary>
+          <textarea id="jsonInput" rows="4" placeholder="[[[0,0],[100,0],[100,100]],[[…]]]"></textarea>
+          <button class="btn block" id="btnAddJson">Einfügen</button>
+        </details>
+      </section>
+
+      <section class="tabpane" data-pane="obj">
+        <div class="objlist" id="objList"></div>
+        <div id="objProps" class="props"></div>
+      </section>
+
+      <section class="tabpane" data-pane="settings">
+        <div id="settingsForm" class="settings"></div>
+        <button class="btn block ghost" id="btnResetSettings">Standardwerte wiederherstellen</button>
+      </section>
+    </aside>
+
+    <!-- Arbeitsfläche -->
+    <section class="stage">
+      <div class="stage-toolbar">
+        <div class="seg" id="viewToggles">
+          <label class="chip"><input type="checkbox" id="showTravel" checked> Leerfahrten</label>
+          <label class="chip"><input type="checkbox" id="showGrid" checked> Raster</label>
+          <label class="chip"><input type="checkbox" id="showOrder"> Reihenfolge</label>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn ghost sm" id="btnZoomOut" title="Verkleinern">−</button>
+        <span class="zoom" id="zoomLabel">100%</span>
+        <button class="btn ghost sm" id="btnZoomIn" title="Vergrößern">+</button>
+        <button class="btn ghost sm" id="btnZoomFit" title="Ansicht einpassen">Einpassen</button>
+      </div>
+      <div class="canvas-wrap" id="canvasWrap">
+        <canvas id="canvas"></canvas>
+        <div class="empty" id="emptyHint">
+          <div class="empty-title">Leere Postkarte</div>
+          <div>Ziehe eine SVG-Datei oder ein Bild hierher, oder füge links Text bzw. ein Muster hinzu.</div>
+        </div>
+        <div class="hud" id="hud"></div>
+      </div>
+      <div class="statsbar" id="statsBar"></div>
+    </section>
+
+    <!-- Rechte Seitenleiste -->
+    <aside class="panel right">
+      <div class="card flat">
+        <div class="card-title">Position</div>
+        <div class="pos">
+          <div><span class="k">X</span><span id="posX">0</span></div>
+          <div><span class="k">Y</span><span id="posY">0</span></div>
+          <div><span class="k">Stift</span><span id="posPen">oben</span></div>
+        </div>
+        <div class="jog">
+          <div class="jog-pad">
+            <span></span><button class="btn jogb" data-jog="0,-1" title="Y−">▲</button><span></span>
+            <button class="btn jogb" data-jog="-1,0" title="X−">◀</button>
+            <button class="btn jogb home" id="btnGoHome" title="Zum Nullpunkt fahren">⌂</button>
+            <button class="btn jogb" data-jog="1,0" title="X+">▶</button>
+            <span></span><button class="btn jogb" data-jog="0,1" title="Y+">▼</button><span></span>
+          </div>
+          <div class="jog-side">
+            <div class="seg small" id="jogSteps">
+              <button data-step="10">10</button><button data-step="50">50</button><button data-step="100" class="on">100</button><button data-step="500">500</button>
+            </div>
+            <div class="hint" id="jogStepHint">Schritte</div>
+            <div class="row2 tight">
+              <button class="btn sm" id="btnPenUp">Stift ↑</button>
+              <button class="btn sm" id="btnPenDown">Stift ↓</button>
+            </div>
+          </div>
+        </div>
+        <div class="row2 tight">
+          <button class="btn sm" id="btnSetOrigin" title="Aktuelle Position als Nullpunkt übernehmen">Nullpunkt setzen</button>
+          <button class="btn sm" id="btnFrame" title="Umriss der Zeichnung mit angehobenem Stift abfahren">Rahmen abfahren</button>
+        </div>
+      </div>
+
+      <div class="card flat">
+        <div class="card-title">Plot-Auftrag</div>
+        <div class="progress"><div class="bar" id="progBar"></div></div>
+        <div class="progmeta"><span id="progText">Bereit</span><span id="progPct"></span></div>
+        <div class="times" id="jobTimes"></div>
+        <div class="row3 tight">
+          <button class="btn primary" id="btnStart">▶ Start</button>
+          <button class="btn" id="btnPause" disabled>❚❚ Pause</button>
+          <button class="btn danger" id="btnStop" disabled>■ Stopp</button>
+        </div>
+        <button class="btn block ghost sm" id="btnResume" hidden></button>
+      </div>
+
+      <div class="card flat grow">
+        <div class="card-title">Konsole <button class="link small" id="btnClearLog">leeren</button></div>
+        <div class="log" id="log"></div>
+        <form class="cmdline" id="cmdForm">
+          <input id="cmdInput" placeholder="Befehl, z. B. l100,0 oder Z90" autocomplete="off" spellcheck="false">
+          <button class="btn sm">Senden</button>
+        </form>
+      </div>
+    </aside>
+  </main>
+
+  <input type="file" id="projectInput" accept=".json" hidden>
+  <div class="toast" id="toast"></div>
+
+  <script src="js/hershey.js"></script>
+  <script src="js/geometry.js"></script>
+  <script src="js/importers.js"></script>
+  <script src="js/examples.js"></script>
+  <script src="js/toolpath.js"></script>
+  <script src="js/connection.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
