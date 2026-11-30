@@ -1,4 +1,5 @@
 // Plotlet Studio – Hauptanwendung
+PL.hooks = PL.hooks || {};
 (function () {
   const geo = PL.geo, imp = PL.importers, tp = PL.toolpath, conn = PL.connection;
   const $ = id => document.getElementById(id);
@@ -172,7 +173,7 @@
     state.objects.push(o);
     state.sel = o.id;
     changed(true);
-    showTab('obj');
+    if (!opts.keepTab) showTab('obj');
   }
   const selected = () => state.objects.find(o => o.id === state.sel) || null;
 
@@ -313,7 +314,7 @@
         ctx.stroke(objPath(o));
         ctx.restore();
       };
-      if (o.kind === 'image' && o.source && o.source.showRef && o.source.dataURL) {
+      if ((o.kind === 'image' || o.kind === 'ki') && o.source && o.source.showRef && o.source.dataURL) {
         if (!o._imgEl) { o._imgEl = new Image(); o._imgEl.onload = requestDraw; o._imgEl.src = o.source.dataURL; }
         if (o._imgEl.complete && o._imgEl.naturalWidth) {
           ctx.save();
@@ -355,6 +356,7 @@
       ctx.strokeStyle = colors.accent; ctx.lineWidth = penPx / z; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       ctx.stroke(state.done.path);
     }
+    if (PL.hooks.drawOverlay) { ctx.save(); try { PL.hooks.drawOverlay(ctx, px); } catch (e) { console.error(e); } ctx.restore(); }
 
     // Nullpunkt
     ctx.strokeStyle = colors.accent; ctx.lineWidth = px(1.5);
@@ -524,7 +526,7 @@
   }
   document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
-  const KIND = { svg: 'SVG', hlr: 'HLR', json: 'JSON', text: 'Text', image: 'Bild', pattern: 'Muster' };
+  const KIND = { svg: 'SVG', hlr: 'HLR', json: 'JSON', text: 'Text', image: 'Bild', pattern: 'Muster', ki: 'KI' };
   function renderObjectList() {
     const el = $('objList');
     if (!state.objects.length) { el.innerHTML = ''; return; }
@@ -572,6 +574,9 @@
         <label class="check"><input type="checkbox" data-src="mask" ${src.mask ? 'checked' : ''}> Ovale Portrait-Maske (Ränder ausblenden)</label>
         <label class="check"><input type="checkbox" data-src="invert" ${src.invert ? 'checked' : ''}> Invertieren</label>
         <label class="check"><input type="checkbox" data-src="showRef" ${src.showRef ? 'checked' : ''}> Foto als Vorlage einblenden</label>`;
+    } else if (o.kind === 'ki') {
+      extra = `<h4>KI</h4><p class="hint">${esc(src.info || '')}</p>
+        ${src.dataURL ? `<label class="check"><input type="checkbox" data-src="showRef" ${src.showRef ? 'checked' : ''}> Kamerabild als Vorlage einblenden</label>` : ''}`;
     } else if (o.kind === 'pattern' && imp.PATTERNS[src.name] && imp.PATTERNS[src.name].max) {
       const P = imp.PATTERNS[src.name];
       extra = `<h4>Muster</h4><label>${P.param}<input type="number" data-src="n" min="${P.min}" max="${P.max}" value="${src.n}"></label>`;
@@ -1077,20 +1082,26 @@
     state.done.idx = Math.max(state.done.idx, upto);
   }
 
-  async function startJob(from) {
+  // custom: { cmds, label, kind } – z. B. Korrektur-Linien aus der Kamera-Prüfung statt der ganzen Zeichnung
+  async function startJob(from, custom) {
     from = from || 0;
     if (!state.link) { toast('Bitte zuerst verbinden – oder oben „Simulator“ wählen, um den Plot zu testen.', true); return; }
     if (jobActive()) return;
-    const r = ensureResult();
-    if (!r.cmds.length || !r.polys.length) { toast('Nichts zu plotten', true); return; }
-    const cmds = r.cmds;
-    const job = state.job = { running: true, paused: false, stop: false, cmds, index: from, from, total: cmds.length,
+    let cmds;
+    if (custom) cmds = custom.cmds;
+    else {
+      const r = ensureResult();
+      if (!r.cmds.length || !r.polys.length) { toast('Nichts zu plotten', true); return; }
+      cmds = r.cmds;
+    }
+    const job = state.job = { running: true, paused: false, stop: false, cmds, index: from, from, total: cmds.length, custom: custom || null,
       t0: performance.now(), pausedMs: 0, pauseStart: 0, doneMs: 0, totalMs: cmds.slice(from).reduce((s, c) => s + c.ms, 0) };
     if (from === 0) resetDone(); else { resetDone(); advanceDone(cmds, from); }
     $('btnResume').hidden = true;
     if ('wakeLock' in navigator) navigator.wakeLock.request('screen').then(l => { wakeLock = l; }, () => {});
     updateJobUI(); updateConnUI(); renderObjectPanel();
-    log(from ? `Plot wird ab Befehl ${from + 1} fortgesetzt …` : `Plot gestartet: ${cmds.length.toLocaleString('de')} Befehle, ca. ${fmtTime(job.totalMs)}`, 'ok');
+    const what = custom ? custom.label || 'Sonderauftrag' : 'Plot';
+    log(from ? `${what} wird ab Befehl ${from + 1} fortgesetzt …` : `${what} gestartet: ${cmds.length.toLocaleString('de')} Befehle, ca. ${fmtTime(job.totalMs)}`, 'ok');
     const uiTimer = setInterval(updateJobUI, 250);
 
     await withLock(async () => {
@@ -1117,6 +1128,11 @@
             if (wasDown) await pen('down');
           }
           if (job.stop) break;
+          // Kamera-Prüfpunkt: nur wenn der Stift gerade oben ist, damit keine Linie unterbrochen wird
+          if (i > from && cmds[i - 1].pen === 'up' && PL.hooks.wantCheck && PL.hooks.wantCheck(job, i)) {
+            await runCheckpoint(job, i);
+            if (job.stop) break;
+          }
           const c = cmds[i];
           try {
             await exec(c.text, c.ms);
@@ -1139,7 +1155,7 @@
             const b = $('btnResume');
             b.textContent = `↻ Ab Befehl ${job.index + 1} fortsetzen`;
             b.hidden = false;
-            b.onclick = () => startJob(job.index);
+            b.onclick = () => startJob(job.index, job.custom);
           }
         } else {
           job.finished = true;
@@ -1154,7 +1170,7 @@
           const b = $('btnResume');
           b.textContent = `↻ Ab Befehl ${job.index + 1} fortsetzen`;
           b.hidden = false;
-          b.onclick = () => startJob(job.index);
+          b.onclick = () => startJob(job.index, job.custom);
         }
       } finally {
         quietTx = false;
@@ -1167,6 +1183,65 @@
         requestDraw();
       }
     });
+    if (PL.hooks.jobEnd) { try { await PL.hooks.jobEnd(job); } catch (e) { log('KI: ' + e.message, 'err'); } }
+  }
+
+  // Unterbricht den Plot kurz für die Kamera: parken, prüfen, ggf. Versatz ausgleichen und fehlende Linien nachzeichnen
+  async function runCheckpoint(job, i) {
+    const cmds = job.cmds, back = [cmds[i - 1].x, cmds[i - 1].y], t0 = performance.now();
+    const inline = {
+      pen, moveAbs,
+      shift(dx, dy) { state.pos.x += dx; state.pos.y += dy; updatePosUI(); },
+      async plotPolys(polys) {
+        for (const p of polys) {
+          if (job.stop || !p.length) break;
+          if (state.pos.pen !== 'up') await pen('up');
+          await moveAbs(p[0][0], p[0][1]);
+          await pen('down');
+          for (let k = 1; k < p.length; k++) await moveAbs(p[k][0], p[k][1]);
+        }
+        if (state.pos.pen !== 'up') await pen('up');
+      }
+    };
+    try { await PL.hooks.checkpoint({ job, index: i, cmds, inline }); }
+    catch (e) { log('Kamera-Prüfung fehlgeschlagen: ' + e.message, 'err'); }
+    if (state.link) {
+      if (state.pos.pen !== 'up') await pen('up');
+      await moveAbs(back[0], back[1]);
+    }
+    job.pausedMs += performance.now() - t0;   // zählt nicht zur Restzeit-Schätzung
+  }
+
+  // Polylinien (Papier-Schritte), die bis Befehl upto tatsächlich gezeichnet wurden
+  function drawnPolys(cmds, upto) {
+    const out = [];
+    let cur = null, px = 0, py = 0;
+    for (let i = 0; i < Math.min(upto, cmds.length); i++) {
+      const c = cmds[i];
+      if (c.t === 'l') {
+        if (c.pen === 'down') { if (!cur) { cur = [[px, py]]; out.push(cur); } cur.push([c.x, c.y]); }
+        else cur = null;
+        px = c.x; py = c.y;
+      } else if (c.pen === 'up') cur = null;
+    }
+    return out;
+  }
+
+  function plotPolys(polys, label) {
+    let p = polys.filter(x => x.length > 1).map(x => x.map(([a, b]) => [a, b]));
+    if (!p.length) { toast('Keine Linien zum Nachzeichnen', true); return; }
+    p = geo.optimizeOrder(p, [0, 0]);
+    return startJob(0, { cmds: tp.build(p, S), label: label || 'Korrektur', kind: 'correction' });
+  }
+
+  // KI-Ergebnis als Objekt auf die Karte legen. frame: Koordinatenrahmen der Polylinien (z. B. Bildgröße)
+  function addPolys(polys, name, frame, source) {
+    if (jobActive()) { toast('Während eines Plots kann nichts hinzugefügt werden', true); return null; }
+    const clean = polys.filter(p => p.length > 1);
+    if (!clean.length) { toast('Die KI hat keine Linien gefunden', true); return null; }
+    const o = makeObject(clean, 'ki', name, source || {}, frame);
+    addObject(o, { fit: true, keepTab: true });
+    return o;
   }
 
   function togglePause() {
@@ -1413,6 +1488,14 @@
     resize(); fitView();
     log('Willkommen bei Plotlet Studio. Stift an den Startpunkt (oben Mitte) stellen, dann verbinden.', 'info');
   }
+
+  PL.app = {
+    S, state, log, toast, jobActive, requestDraw, addPolys, plotPolys, drawnPolys, ensureResult, showTab,
+    fmtMm, mm, esc, safeRect,
+    isConnected: () => !!state.link,
+    // Tatsächliche Stiftposition weicht um (dx, dy) Schritte ab (z. B. Schrittverlust) -> nächste Fahrten gleichen das aus
+    shiftPos(dx, dy) { state.pos.x += dx; state.pos.y += dy; updatePosUI(); }
+  };
 
   init();
 })();

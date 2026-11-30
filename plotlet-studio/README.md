@@ -48,6 +48,45 @@ Regler: **Detail** (mehr oder weniger Konturen), **Glättung** (weniger Hautunre
 
 Für ein gutes Ergebnis: gleichmäßiges, helles Licht von vorne, ruhiger heller Hintergrund, Gesicht füllt das Bild. Harte Schatten erzeugen zusätzliche Konturen.
 
+## KI mit Kamera (Reiter *KI*)
+
+Die KI-Funktionen rechnen auf der Grafikkarte (NVIDIA mit CUDA, z. B. RTX 4070 Ti). Dafür **`start-ki.bat`** statt `start.bat` starten.
+Beim ersten Start richtet das Skript eine eigene Python-Umgebung in `ki/.venv` ein (PyTorch mit CUDA usw., ca. 3–4 GB). Danach öffnet sich der Browser automatisch.
+Die KI-Modelle werden beim ersten Gebrauch nach `ki/models` geladen: die Linien-KI mit etwa 17 MB, die Bild-KI mit etwa 2,5 GB, CLIP je nach Stufe mit 0,6–1,7 GB.
+
+**Kamera**: Im Reiter *KI* unter *Kamera* einschalten. Die App fordert 4K mit 30 fps an. Das Kamerafenster schwebt über der Zeichenfläche; es lässt sich verschieben, in der Größe ändern und mit ⤢ vergrößern.
+
+| Modus | Kamera | Was passiert |
+|---|---|---|
+| **Scannen (2D)** | senkrecht von oben | Die App erkennt das Blatt, entzerrt die Perspektive und wandelt Striche in **Mittellinien** um, sodass jede Linie genau einmal gezeichnet wird. Weitere Methoden: Umriss eines flachen Objekts, KI-Linienzeichnung, Kanten. Die Blatt-Ecken lassen sich im Kamerafenster nachziehen. |
+| **Modell zeichnen** | seitlich | Eine KI (*Informative Drawings*, Chan et al. 2022) macht aus dem Foto eine Linienzeichnung wie von Hand, *realistisch* oder *grob*. Optional stellt sie das Objekt frei (GrabCut) und zeichnet den Umriss zusätzlich. Ein Bereich lässt sich im Kamerafenster wählen. |
+| **Text → Zeichnung: Bild-KI** (empfohlen) | – | Stable Diffusion Turbo malt aus dem Text 4 Linienzeichnungs-Entwürfe in unter 1 s. Stile: Linienzeichnung, Doodle, Comic/Malbuch, Skizze. Ein Klick auf einen Entwurf wandelt ihn in Mittellinien für den Plotter um. Das Modell (`stabilityai/sd-turbo`, ca. 2,5 GB) wird beim ersten Mal geladen; Lizenzbedingungen stehen auf der Modellseite bei Hugging Face. |
+| **Text → Zeichnung: CLIPDraw** (experimentell) | – (optional als Vorlage) | Bézier-Striche werden hunderte Male verschoben, bis CLIP den Text im Bild erkennt. Das Ergebnis ist bewusst abstrakt und kritzelig. Der Rasterizer ist eigener differenzierbarer PyTorch-Code, schwarz auf weiß mit fester Strichbreite. Mehr Striche (40+) und größere Modelle (bis ViT-L/14) helfen. |
+| **Zuschauen & korrigieren** | von oben auf die Karte | Siehe unten |
+
+### Zuschauen & korrigieren
+
+1. **Kalibrieren**: Entweder *Karte erkennen* oder *Ecken setzen* und die vier orangen Punkte auf die Ecken des Arbeitsbereichs ziehen. Die dicke orange Kante ist die Start-Seite mit dem Nullpunkt; liegt sie falsch, *180° drehen*. Mit *Zeichnung einblenden* liegt die geplante Zeichnung (türkis) im Kamerabild und zeigt, ob alles passt.
+2. **Prüfen**: *Jetzt prüfen* fotografiert die Karte, entzerrt das Foto und vergleicht es mit den Linien, die bereits gezeichnet sein sollten. Das Ergebnis zeigt den Anteil gezeichneter Linien und ein Prüfbild (grün = da, rot = fehlt, grau = verdeckt). Fehlende Stücke erscheinen auch rot auf der Karte. *Nachzeichnen* plottet nur diese Stücke.
+3. **Automatisch beim Plotten**: Alle *N %* hält der Plot kurz an, wenn der Stift oben ist. Der Stift fährt zum Parken aus dem Bild, die Kamera prüft, fehlende Stücke werden sofort nachgezeichnet, dann geht es weiter. Am Ende folgt eine Abschlussprüfung mit höchstens zwei Korrekturdurchgängen.
+4. **Schrittverlust**: Liegen die neuesten Linien gegenüber den älteren verschoben, erkennt die App den Versatz und gleicht ihn für alle weiteren Linien aus. Bei mehr als 6 mm pausiert der Auftrag. Ein gleichmäßiger Versatz der ganzen Zeichnung gilt dagegen als Kalibrierfehler und führt die Kalibrierung automatisch nach.
+
+Sicherheitsregel: Findet die Kamera weniger als die Hälfte der sichtbaren Linien, ist eher Licht, Kalibrierung oder der Stift das Problem. Dann pausiert der Auftrag, und es wird **nichts** blind nachgezeichnet.
+
+Tipps: gleichmäßiges Licht ohne harte Schatten, Kamera möglichst senkrecht, Autofokus an, dunkler Stift auf hellem Papier.
+
+Der KI-Server kann auch auf einem anderen PC laufen: dort `start-ki.bat --host 0.0.0.0` starten und im Reiter *KI → KI-Server* die Adresse eintragen.
+
+| Datei | Inhalt |
+|---|---|
+| `ki/server.py` | FastAPI-Server: liefert die Web-App aus, `/api/status`, `/api/detect`, `/api/vectorize`, `/api/txt2img`, `/api/clipdraw`, `/api/task/<id>`, `/api/check` |
+| `ki/vision.py` | Papiererkennung, Entzerrung, Linienkarten, Skelett → Polylinien, Soll/Ist-Vergleich mit Versatzschätzung |
+| `ki/lineart.py` | Linien-KI (Gewichte aus `lllyasviel/Annotators`) |
+| `ki/clipdraw.py` | CLIPDraw mit eigenem differenzierbarem Rasterizer |
+| `ki/txt2img.py` | Bild-KI (Stable Diffusion Turbo) mit Stil-Vorlagen für Linienzeichnungen |
+| `js/camera.js` | Kamera, Kamerafenster, ziehbare Vierecke, Homographie |
+| `js/ki.js` | Reiter *KI*, Prüfpunkte im Plot-Auftrag |
+
 ## Tastenkürzel
 
 | Taste | Funktion |

@@ -1,0 +1,12 @@
+# PyTorch (torch, torchvision) installiert start-ki.bat separat passend zur Grafikkarte (CUDA 12.6).
+fastapi>=0.110
+uvicorn[standard]>=0.29
+open_clip_torch>=2.24
+opencv-python-headless>=4.9
+scikit-image>=0.22
+numpy>=1.26
+pillow>=10
+huggingface_hub>=0.23
+diffusers>=0.30
+transformers>=4.44
+accelerate>=0.33

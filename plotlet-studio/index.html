@@ -52,6 +52,7 @@
       <nav class="tabs" role="tablist">
         <button class="tab active" data-tab="add">Hinzufügen</button>
         <button class="tab" data-tab="obj">Objekt</button>
+        <button class="tab" data-tab="ki">KI <span class="ki-dot" id="kiDot"></span></button>
         <button class="tab" data-tab="settings">Maschine</button>
       </nav>
 
@@ -107,6 +108,171 @@
         <div id="objProps" class="props"></div>
       </section>
 
+      <section class="tabpane" data-pane="ki">
+        <div class="ki-status" id="kiStatus">KI-Server wird gesucht …</div>
+
+        <details class="card" open>
+          <summary>Kamera</summary>
+          <label>Gerät<select id="camDevice"><option value="">Standard-Kamera</option></select></label>
+          <div class="btnrow">
+            <button class="btn sm primary" id="btnCamStart">Einschalten</button>
+            <button class="btn sm" id="btnCamWin" disabled>Fenster zeigen</button>
+          </div>
+          <div class="hint" id="camInfo">Für 4K: die Kamera direkt an USB 3 anschließen.</div>
+        </details>
+
+        <details class="card" data-ki="scan">
+          <summary>Scannen (2D, von oben)</summary>
+          <div class="hint">Kamera senkrecht über ein Blatt oder ein flaches Objekt. Das Blatt wird erkannt und entzerrt, Striche werden zu Mittellinien – also genau einmal nachgezeichnet.</div>
+          <label>Methode<select id="scanMethod" data-keep>
+            <option value="centerline">Strichzeichnung → Mittellinien</option>
+            <option value="outline">Umriss (flaches Objekt, Silhouette)</option>
+            <option value="lineart">KI-Linienzeichnung (Foto, Druck)</option>
+            <option value="edges">Kanten (ohne KI)</option>
+          </select></label>
+          <div class="row2">
+            <label>Format<select id="scanAspect" data-keep>
+              <option value="">automatisch</option>
+              <option value="1.4142">A-Format (A4 … A6)</option>
+              <option value="1.5">Postkarte 3:2</option>
+              <option value="1">quadratisch</option>
+            </select></label>
+            <label>Detail: <span data-out="scanDetail">0.5</span><input type="range" id="scanDetail" min="0" max="1" step="0.05" value="0.5" data-keep></label>
+          </div>
+          <div class="btnrow">
+            <button class="btn sm" id="btnScanDetect">Blatt erkennen</button>
+            <button class="btn sm" id="btnSelNew">Bereich wählen</button>
+            <button class="btn sm ghost" id="btnSelClear">Auswahl löschen</button>
+          </div>
+          <button class="btn block primary" id="btnScan">Aufnehmen &amp; umwandeln</button>
+          <button class="link small" id="btnScanFile">… oder Foto-Datei verwenden</button>
+        </details>
+
+        <details class="card" data-ki="model">
+          <summary>Modell zeichnen (Seitenansicht)</summary>
+          <div class="hint">Kamera seitlich auf Gegenstand, Figur oder Person. Die KI erzeugt eine Linienzeichnung wie von Hand. Ruhiger, heller Hintergrund hilft; optional im Kamerafenster einen Bereich wählen.</div>
+          <label>Stil<select id="modelStyle" data-keep>
+            <option value="lineart">KI realistisch (feine Linien)</option>
+            <option value="lineart_coarse">KI grob (kräftige Hauptlinien)</option>
+            <option value="edges">Kanten (ohne KI)</option>
+            <option value="outline">Nur Umriss</option>
+          </select></label>
+          <div class="row2">
+            <label>Detail: <span data-out="modelDetail">0.45</span><input type="range" id="modelDetail" min="0" max="1" step="0.05" value="0.45" data-keep></label>
+            <label>Glättung: <span data-out="modelSmooth">1</span><input type="range" id="modelSmooth" min="0.5" max="3" step="0.1" value="1" data-keep></label>
+          </div>
+          <label class="check"><input type="checkbox" id="modelIsolate" data-keep> Objekt freistellen (Hintergrund entfernen)</label>
+          <label class="check"><input type="checkbox" id="modelOutline" data-keep> Umriss zusätzlich zeichnen</label>
+          <button class="btn block primary" id="btnModel" style="margin-top:10px">Aufnehmen &amp; zeichnen</button>
+          <button class="link small" id="btnModelFile">… oder Foto-Datei verwenden</button>
+        </details>
+
+        <div class="ki-result" id="kiResult" hidden></div>
+
+        <details class="card" data-ki="clip">
+          <summary>Text → Zeichnung</summary>
+          <label>Verfahren<select id="t2dMethod" data-keep>
+            <option value="sd">Bild-KI (Stable Diffusion) – empfohlen</option>
+            <option value="clip">CLIPDraw – abstrakt, experimentell</option>
+          </select></label>
+          <textarea id="clipPrompt" rows="2" placeholder="a cat sitting, a sailboat, a lighthouse …" data-keep style="margin-top:8px"></textarea>
+          <div class="hint">Englisch funktioniert am besten (z. B. „a cat sitting“ statt „Katze“).</div>
+
+          <div id="sdOpts">
+            <div class="hint" style="margin-top:6px">Die Bild-KI malt 4 Entwürfe als Linienzeichnung (unter 1 s). Du wählst einen aus, daraus werden Plotter-Linien. Beim ersten Mal wird das Modell geladen (ca. 2,5 GB).</div>
+            <div class="row2">
+              <label>Stil<select id="sdStyle" data-keep>
+                <option value="line">Linienzeichnung</option>
+                <option value="doodle">Doodle (einfach)</option>
+                <option value="comic">Comic / Malbuch</option>
+                <option value="sketch">Skizze</option>
+              </select></label>
+              <label>Linien-Detail: <span data-out="sdDetail">0.5</span><input type="range" id="sdDetail" min="0" max="1" step="0.05" value="0.5" data-keep></label>
+            </div>
+            <div class="row2">
+              <button class="btn primary" id="btnSd">4 Entwürfe malen</button>
+              <button class="btn" id="btnSdMore" title="Gleicher Text, neue Entwürfe">🎲 Neue Entwürfe</button>
+            </div>
+            <div class="sd-grid" id="sdGrid"></div>
+            <div class="hint" id="sdInfo"></div>
+          </div>
+
+          <div id="clipOpts">
+            <div class="hint" style="margin-top:6px">CLIPDraw zeichnet nicht wirklich: Es verschiebt Striche, bis das Bilderkennungsmodell CLIP den Text darin erkennt. Das Ergebnis ist abstrakt und kritzelig – eher Kunstexperiment. Mehr Striche (40+) und ein größeres Modell helfen. Beim ersten Mal wird das Modell geladen (0,6–1,7 GB).</div>
+            <label>Nicht im Bild<input type="text" id="clipNeg" value="text, letters, words, writing" data-keep></label>
+            <label style="margin-top:8px">KI-Modell<select id="clipModel" data-keep><option value="fast">Schnell (ViT-B/32)</option></select></label>
+            <div class="row2">
+              <label>Striche: <span data-out="clipStrokes">48</span><input type="range" id="clipStrokes" min="4" max="160" step="1" value="48" data-keep></label>
+              <label>Iterationen: <span data-out="clipIters">500</span><input type="range" id="clipIters" min="50" max="2000" step="50" value="500" data-keep></label>
+            </div>
+            <div class="row2">
+              <label>Segmente je Strich: <span data-out="clipSegs">2</span><input type="range" id="clipSegs" min="1" max="4" step="1" value="2" data-keep></label>
+              <label>Strichbreite: <span data-out="clipWidth">1.6</span><input type="range" id="clipWidth" min="0.6" max="4" step="0.1" value="1.6" data-keep></label>
+            </div>
+            <label class="check"><input type="checkbox" id="clipRef" data-keep> Kamerabild als Vorlage (Bereich im Kamerafenster)</label>
+            <div class="row2" id="clipRefOpts">
+              <label>Vorlage (Inhalt): <span data-out="clipRefW">0.6</span><input type="range" id="clipRefW" min="0" max="1.5" step="0.05" value="0.6" data-keep></label>
+              <label>Formtreue: <span data-out="clipShapeW">0</span><input type="range" id="clipShapeW" min="0" max="20" step="1" value="0" data-keep></label>
+            </div>
+            <div class="row2">
+              <label>Seed (Zufall)<input type="number" id="clipSeed" value="0" min="0" step="1" data-keep></label>
+              <label>&nbsp;<button class="btn sm" id="btnClipSeed" title="Neuer Zufallswert">🎲 Neu</button></label>
+            </div>
+            <div class="row2">
+              <button class="btn primary" id="btnClip">Zeichnen lassen</button>
+              <button class="btn danger" id="btnClipCancel" disabled>Abbrechen</button>
+            </div>
+            <div class="clipview"><canvas id="clipCanvas" width="448" height="448"></canvas></div>
+            <div class="hint" id="clipInfo"></div>
+            <button class="btn block sm" id="btnClipAdd" hidden>Zwischenstand auf die Karte</button>
+          </div>
+        </details>
+
+        <details class="card" data-ki="watch">
+          <summary>Zuschauen &amp; korrigieren</summary>
+          <div class="hint">Kamera von oben auf die Karte im Plotter. Einmal kalibrieren: „Karte erkennen“ oder die vier Ecken im Kamerafenster ziehen. Die dicke orange Kante ist die Start-Seite (Nullpunkt). Mit „Zeichnung einblenden“ prüfst du, ob alles deckungsgleich liegt.</div>
+          <div class="btnrow">
+            <button class="btn sm" id="btnCalDetect">Karte erkennen</button>
+            <button class="btn sm" id="btnCalRotate" title="Start-Seite auf die gegenüberliegende Kante legen">180° drehen</button>
+            <button class="btn sm" id="btnCalManual">Ecken setzen</button>
+          </div>
+          <div class="hint" id="calInfo">Noch nicht kalibriert.</div>
+          <label class="check"><input type="checkbox" id="watchProject" checked data-keep> Zeichnung im Kamerabild einblenden</label>
+
+          <h5>Prüfen</h5>
+          <div class="row2">
+            <button class="btn" id="btnCheck">Jetzt prüfen</button>
+            <button class="btn" id="btnFix" disabled>Nachzeichnen</button>
+          </div>
+          <div id="checkResult"></div>
+
+          <h5>Automatisch beim Plotten</h5>
+          <label class="check"><input type="checkbox" id="watchAuto" data-keep> Prüfen alle <input type="number" id="watchEvery" value="20" min="5" max="100" step="5" class="inline-num" data-keep> % des Auftrags</label>
+          <label class="check"><input type="checkbox" id="watchFix" checked data-keep> Fehlende Linien sofort nachzeichnen</label>
+          <label class="check"><input type="checkbox" id="watchDrift" checked data-keep> Versatz (Schrittverlust) ausgleichen</label>
+          <label class="check"><input type="checkbox" id="watchFinal" checked data-keep> Abschlussprüfung am Ende (max. 2 Korrekturdurchgänge)</label>
+          <div class="row2">
+            <label>Toleranz (mm)<input type="number" id="watchTol" value="0.8" min="0.2" max="5" step="0.1" data-keep></label>
+            <label>Mindest-Lücke (mm)<input type="number" id="watchGap" value="1.5" min="0.5" max="20" step="0.5" data-keep></label>
+          </div>
+          <div class="row2">
+            <label>Empfindlichkeit: <span data-out="watchSens">0.5</span><input type="range" id="watchSens" min="0" max="1" step="0.05" value="0.5" data-keep></label>
+            <label>Stift parken für Foto<select id="watchPark" data-keep>
+              <option value="home">am Nullpunkt</option>
+              <option value="bottom">unten Mitte</option>
+              <option value="none">nicht bewegen</option>
+            </select></label>
+          </div>
+        </details>
+
+        <details class="card">
+          <summary>KI-Server</summary>
+          <label>Adresse<input type="text" id="kiUrl" placeholder="leer = dieser Server" data-keep></label>
+          <div class="hint">Leer lassen, wenn die Seite über <b>start-ki.bat</b> geöffnet wurde. Läuft die KI auf einem anderen PC: z. B. http://192.168.0.20:8000 (dort mit <code>--host 0.0.0.0</code> starten).</div>
+          <button class="btn sm block" id="btnKiRetry" style="margin-top:8px">Verbindung prüfen</button>
+        </details>
+      </section>
+
       <section class="tabpane" data-pane="settings">
         <div id="settingsForm" class="settings"></div>
         <button class="btn block ghost" id="btnResetSettings">Standardwerte wiederherstellen</button>
@@ -134,6 +300,18 @@
           <div>Ziehe eine SVG-Datei oder ein Bild hierher, oder füge links Text bzw. ein Muster hinzu.</div>
         </div>
         <div class="hud" id="hud"></div>
+        <div class="camwin" id="camWin" hidden>
+          <div class="camwin-head">
+            <b>Kamera</b><span class="hint" id="camWinInfo">aus</span>
+            <span class="spacer"></span>
+            <button class="btn ghost sm" id="camWinSize" title="Größer / kleiner">⤢</button>
+            <button class="btn ghost sm" id="camWinClose" title="Fenster schließen (Kamera läuft weiter)">✕</button>
+          </div>
+          <div class="camwin-body">
+            <video id="camVideo" playsinline muted></video>
+            <canvas id="camOverlay"></canvas>
+          </div>
+        </div>
       </div>
       <div class="statsbar" id="statsBar"></div>
     </section>
@@ -206,5 +384,7 @@
   <script src="js/toolpath.js"></script>
   <script src="js/connection.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/camera.js"></script>
+  <script src="js/ki.js"></script>
 </body>
 </html>

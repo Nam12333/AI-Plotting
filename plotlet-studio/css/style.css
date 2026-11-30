@@ -157,7 +157,7 @@ label.check input { margin-top: 2px; }
 .obj:hover { background: var(--surface-2); }
 .obj.sel { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .obj .badge { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
-.obj .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obj .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .obj .warn { color: var(--danger); font-size: 11px; }
 .props { margin-top: 12px; }
 .props h4 { margin: 14px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
@@ -245,6 +245,56 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
   .topbar { flex-wrap: wrap; height: auto; padding: 8px 12px; gap: 8px; }
   .topbar-mid { order: 3; flex-basis: 100%; overflow-x: auto; }
 }
+
+/* ---------- KI */
+.ki-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #a0a6b1; margin-left: 3px; vertical-align: middle; }
+.ki-dot.on { background: var(--ok); }
+.ki-status { display: grid; gap: 2px; padding: 9px 11px; border-radius: var(--radius); font-size: 12px; background: var(--surface-2); border: 1px solid var(--border); }
+.ki-status span { color: var(--muted); }
+.ki-status.ok { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); background: color-mix(in srgb, var(--ok) 8%, var(--surface)); }
+.ki-status.ok b { color: var(--ok); }
+.ki-status.bad { border-color: color-mix(in srgb, var(--warn) 50%, var(--border)); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); }
+.tabpane .btnrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.tabpane h5 { margin: 14px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.tabpane .card > .link.small { display: block; margin: 6px 0 0 auto; }
+.tabpane .card .hint + label, .tabpane .card .hint + textarea { margin-top: 8px; }
+.inline-num { width: 58px !important; height: 24px !important; padding: 0 4px !important; display: inline-block; margin: -3px 2px 0; }
+.btn.busy { cursor: progress; }
+.btn.busy::before { content: ""; width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.clipview { margin-top: 10px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; aspect-ratio: 1; background: #fff; }
+.clipview canvas { position: static; width: 100%; height: 100%; }
+.sd-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+.sd-grid:empty { display: none; }
+.sd-grid button { position: relative; padding: 0; border: 2px solid var(--border); border-radius: 8px; overflow: hidden; background: #fff; cursor: pointer; aspect-ratio: 1; }
+.sd-grid button:hover { border-color: var(--accent); }
+.sd-grid button.busy { opacity: .6; cursor: progress; }
+.sd-grid button.picked { border-color: var(--ok); }
+.sd-grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sd-grid span { position: absolute; left: 4px; bottom: 4px; font-size: 10.5px; background: rgba(0,0,0,.65); color: #fff; padding: 1px 6px; border-radius: 5px; }
+.ki-result { margin-top: 12px; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; }
+.ki-result-head { display: flex; align-items: center; margin-bottom: 6px; }
+.ki-result img, .check-img { width: 100%; border-radius: 6px; display: block; border: 1px solid var(--border); background: #fff; }
+.check-img { margin-top: 6px; }
+.check-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0 4px; }
+.check-stats > div { background: var(--surface-2); border-radius: 7px; padding: 5px 8px; display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
+.check-stats span { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.check-stats .ok { color: var(--ok); } .check-stats .warn { color: var(--warn); } .check-stats .bad { color: var(--danger); }
+
+.camwin {
+  position: absolute; top: 10px; right: 10px; z-index: 5;
+  width: 440px; height: 290px; min-width: 240px; min-height: 170px; max-width: calc(100% - 20px); max-height: calc(100% - 20px);
+  display: flex; flex-direction: column;
+  background: #000; border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .3); overflow: hidden; resize: both;
+}
+.camwin.big { width: 820px; height: 520px; }
+.camwin-head { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 10px; background: var(--surface); border-bottom: 1px solid var(--border); cursor: move; user-select: none; touch-action: none; }
+.camwin-head .btn { height: 24px; }
+.camwin-body { position: relative; flex: 1; min-height: 0; }
+.camwin-body video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.camwin-body canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; touch-action: none; }
 
 /* Während eines Plots ist die Zeichnung gesperrt */
 body.job-active .props,
