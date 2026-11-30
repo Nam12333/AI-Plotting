@@ -40,6 +40,7 @@
         <option value="sim">Simulator</option>
       </select>
       <button class="btn primary" id="btnConnect">Verbinden</button>
+      <button class="btn ghost" id="btnKioskTop" title="Selfie-Modus: Vollbild für den Messestand">🙂 Selfie-Modus</button>
       <button class="btn ghost icon" id="btnTheme" title="Hell/Dunkel umschalten">◐</button>
     </div>
   </header>
@@ -110,6 +111,11 @@
 
       <section class="tabpane" data-pane="ki">
         <div class="ki-status" id="kiStatus">KI-Server wird gesucht …</div>
+        <div class="btnrow" style="margin-top:8px">
+          <button class="btn sm" id="btnSysCheck" title="Alles prüfen, was am Messetag funktionieren muss">✅ Systemcheck</button>
+          <button class="btn sm" id="btnBeamer" title="Zweites Fenster für Beamer/Bildschirm: Live-Kamera mit AR-Einblendung">📺 Beamer-Ansicht</button>
+        </div>
+        <div class="syscheck" id="sysCheck" hidden></div>
 
         <details class="card" open>
           <summary>Kamera</summary>
@@ -119,6 +125,43 @@
             <button class="btn sm" id="btnCamWin" disabled>Fenster zeigen</button>
           </div>
           <div class="hint" id="camInfo">Für 4K: die Kamera direkt an USB 3 anschließen.</div>
+        </details>
+
+        <details class="card" data-ki="portrait" open>
+          <summary>Eine-Linie-Porträt</summary>
+          <div class="hint">Ein Porträt aus einer einzigen Linie: Die KI findet das Gesicht, entfernt den Hintergrund, verteilt Tausende Punkte nach Helligkeit und legt eine durchgehende Linie hindurch – der Stift hebt nie ab.</div>
+          <button class="btn block primary" id="btnKiosk" style="margin-top:8px">🙂 Selfie-Modus starten (Vollbild)</button>
+          <div class="row2">
+            <button class="btn" id="btnOlCam">Foto aufnehmen</button>
+            <button class="btn" id="btnOlFile">Foto-Datei …</button>
+          </div>
+          <label style="margin-top:8px">Stil<select id="olStyle" data-keep>
+            <option value="features">Gesichtszüge (Konturen als Linien) – empfohlen</option>
+            <option value="classic">Punkte-Labyrinth (klassische TSP-Art)</option>
+          </select></label>
+          <div class="row2">
+            <label>Kontrast: <span data-out="olCut">0.4</span><input type="range" id="olCut" min="0.1" max="0.7" step="0.05" value="0.4" data-keep></label>
+            <label>Gesicht betonen: <span data-out="olFace">0.97</span><input type="range" id="olFace" min="0" max="1" step="0.01" value="0.97" data-keep></label>
+          </div>
+          <div class="row2">
+            <label>Konturen/Details: <span data-out="olEdge">1</span><input type="range" id="olEdge" min="0" max="1.5" step="0.05" value="1" data-keep></label>
+            <label>Punkte je Variante<input type="text" id="olCounts" value="1200, 2200, 3500" data-keep></label>
+          </div>
+          <label class="check"><input type="checkbox" id="olBg" checked data-keep> Hintergrund entfernen</label>
+          <label class="check"><input type="checkbox" id="olSmooth" data-keep> Weiche Kurven (mehr Befehle, etwas langsamer)</label>
+          <label style="margin-top:8px">Gruß auf der Karte (leer = keiner)<input type="text" id="olGreeting" value="KI-Con 2026" data-keep></label>
+          <div class="sd-grid ol-grid" id="olGrid"></div>
+          <div class="hint" id="olInfo"></div>
+        </details>
+
+        <details class="card" data-ki="inbox">
+          <summary>Handy-Uploads (Website) <span class="inbox-n" id="inboxN"></span></summary>
+          <div class="hint">Besucher laden über die Website ein Selfie hoch (QR-Code im Selfie-Modus). Die Fotos erscheinen hier; ein Klick zeichnet das Porträt.</div>
+          <label style="margin-top:8px">Website-Adresse<input type="text" id="cloudUrl" placeholder="https://plotlet-upload-….run.app" data-keep></label>
+          <label style="margin-top:8px">Betreiber-Schlüssel<input type="password" id="cloudToken" autocomplete="off" data-keep></label>
+          <div class="hint" id="inboxInfo" style="margin-top:6px">Noch nicht eingerichtet.</div>
+          <div class="inbox" id="inboxList"></div>
+          <button class="btn sm block ghost" id="btnRatings" style="margin-top:8px">⭐ Bewertungen herunterladen (CSV)</button>
         </details>
 
         <details class="card" data-ki="scan">
@@ -228,6 +271,18 @@
           </div>
         </details>
 
+        <details class="card" data-ki="duet">
+          <summary>Mensch + KI zeichnen</summary>
+          <div class="hint">Ein Besucher kritzelt ein paar Striche auf die Karte im Plotter (dunkler Stift). Die Kamera von oben sieht die Skizze, die KI macht etwas daraus – und der Plotter ergänzt passgenau auf derselben Karte. Braucht die Kalibrierung aus „Zuschauen &amp; korrigieren“.</div>
+          <label style="margin-top:8px">Was soll daraus werden?</label>
+          <div class="chips" id="duetChips"></div>
+          <input type="text" id="duetPrompt" placeholder="oder eigene Idee auf Englisch, z. B. a pirate ship" data-keep style="width:100%;margin-top:6px">
+          <label style="margin-top:8px">KI-Freiheit: <span data-out="duetStrength">0.8</span><input type="range" id="duetStrength" min="0.5" max="0.92" step="0.02" value="0.8" data-keep></label>
+          <button class="btn block primary" id="btnDuet" style="margin-top:8px">📸 Karte ansehen &amp; ergänzen</button>
+          <div class="sd-grid duet-grid" id="duetGrid"></div>
+          <div class="hint" id="duetInfo"></div>
+        </details>
+
         <details class="card" data-ki="watch">
           <summary>Zuschauen &amp; korrigieren</summary>
           <div class="hint">Kamera von oben auf die Karte im Plotter. Einmal kalibrieren: „Karte erkennen“ oder die vier Ecken im Kamerafenster ziehen. Die dicke orange Kante ist die Start-Seite (Nullpunkt). Mit „Zeichnung einblenden“ prüfst du, ob alles deckungsgleich liegt.</div>
@@ -268,7 +323,9 @@
         <details class="card">
           <summary>KI-Server</summary>
           <label>Adresse<input type="text" id="kiUrl" placeholder="leer = dieser Server" data-keep></label>
-          <div class="hint">Leer lassen, wenn die Seite über <b>start-ki.bat</b> geöffnet wurde. Läuft die KI auf einem anderen PC: z. B. http://192.168.0.20:8000 (dort mit <code>--host 0.0.0.0</code> starten).</div>
+          <label style="margin-top:8px">Zugangsschlüssel<input type="password" id="kiToken" placeholder="nur nötig, wenn die KI auf einem anderen PC läuft" autocomplete="off" data-keep></label>
+          <label class="check"><input type="checkbox" id="kiFallback" checked data-keep> Reserve: Fällt der Server aus, rechnet die KI dieses Geräts weiter (Gerät dafür mit <b>start-ki.bat</b> starten)</label>
+          <div class="hint">Leer lassen, wenn die Seite über <b>start-ki.bat</b> auf diesem PC geöffnet wurde. Läuft die KI auf einem anderen PC (z. B. zu Hause): dort <b>start-ki-fern.bat</b> starten, hier dessen Adresse (z. B. http://mein-pc:8000) und den angezeigten Zugangsschlüssel eintragen.</div>
           <button class="btn sm block" id="btnKiRetry" style="margin-top:8px">Verbindung prüfen</button>
         </details>
       </section>
@@ -386,5 +443,9 @@
   <script src="js/app.js"></script>
   <script src="js/camera.js"></script>
   <script src="js/ki.js"></script>
+  <script src="js/kiosk.js"></script>
+  <script src="js/check.js"></script>
+  <script src="js/bridge.js"></script>
+  <script src="js/duet.js"></script>
 </body>
 </html>

@@ -320,6 +320,7 @@ PL.camera = (function () {
     set lines(fn) { cam.lines = fn; redraw(); },
     set onQuadChange(fn) { cam.onQuadChange = fn; },
     get quads() { return cam.quads; },
+    get stream() { return stream; },
     get info() { return cam.info; }
   };
 })();

@@ -9,6 +9,7 @@ Liefert die Web-App aus (wie start.bat) und stellt unter /api die rechenintensiv
 
 Start: start-ki.bat  oder  python ki/server.py [--port 8000] [--host 127.0.0.1]"""
 import argparse
+import secrets
 import threading
 import time
 import traceback
@@ -26,10 +27,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import clipdraw
+import duet
 import lineart
+import oneline
 import txt2img
 import vision
-from paths import APP_DIR
+from paths import APP_DIR, KI_DIR
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 if DEVICE.type == "cuda":
@@ -46,10 +49,26 @@ async def hide_ki_folder(request: Request, call_next):
     # Der KI-Ordner (venv, Modelle, Quelltext) wird nicht als Webseite ausgeliefert
     if request.url.path.startswith("/ki/"):
         return JSONResponse({"detail": "Not Found"}, status_code=404)
+    # Zugangsschlüssel für /api (nur wenn der Server von außen erreichbar ist, siehe --host)
+    if TOKEN and request.url.path.startswith("/api/") and request.method != "OPTIONS" and not _is_local(request):
+        sent = request.headers.get("x-plotlet-token", "")
+        if not secrets.compare_digest(sent, TOKEN):
+            return JSONResponse({"detail": "Zugangsschlüssel fehlt oder ist falsch (Reiter KI → KI-Server)"}, status_code=401,
+                                headers={"Access-Control-Allow-Origin": "*"})
     resp = await call_next(request)
     # Immer kurz beim Server nachfragen: sonst mischt der Browser nach einem Update alte und neue Dateien
     resp.headers["Cache-Control"] = "no-cache"
     return resp
+
+
+TOKEN = ""
+
+
+def _is_local(request: Request) -> bool:
+    """Anfragen vom PC selbst brauchen keinen Schlüssel – außer sie kommen über einen Tunnel (weitergeleitet)."""
+    host = request.client.host if request.client else ""
+    forwarded = any(h in request.headers for h in ("x-forwarded-for", "cf-connecting-ip", "forwarded"))
+    return host in ("127.0.0.1", "::1") and not forwarded
 
 
 def fail(e: Exception):
@@ -194,6 +213,90 @@ def vectorize(req: VectorizeReq):
             "photo": vision.encode_image(img, "jpg", 85, 1000),
             "ms": round((time.time() - t0) * 1000),
         }
+    except Exception as e:
+        fail(e)
+
+
+# --------------------------------------------------------------------------- Eine-Linie-Porträt & Gesichtserkennung
+
+class OneLineReq(BaseModel):
+    image: str
+    counts: list = [1500]          # Punkte je Variante (mehrere = mehrere Varianten)
+    face_crop: bool = True
+    remove_bg: bool = True
+    gamma: float = 2.5             # höher = helle Flächen leerer, mehr Kontrast
+    edge: float = 1.0              # Anteil der KI-Linienkarte (Augen, Mund, Konturen)
+    cut: float = 0.4               # helle Töne ab hier ganz leer
+    face_weight: float = 0.97      # Detail im Gesicht bündeln, Schultern laufen aus (0 = gleichmäßig)
+    style: str = "features"        # features = Gesichtszüge als Linien (neu) · classic = Punkte-Labyrinth (TSP-Art)
+    pen_mm: float = 0.5            # Stiftbreite (für maßstabsgetreue Schraffur und Vorschau)
+    height_mm: float = 87.0        # Höhe, in der das Porträt geplottet wird
+    smooth: int = 0                # Chaikin-Glättung (0 = eckig, 1 = weicher, mehr Befehle)
+    iters: int = 30
+    seed: int = 0
+
+
+@app.post("/api/oneline")
+def one_line(req: OneLineReq):
+    try:
+        t0 = time.time()
+        img = vision.limit_size(vision.decode_image(req.image), 2000)
+        counts = [int(np.clip(c, 100, 20000)) for c in (req.counts or [1500])][:4]
+        r = oneline.make(img, DEVICE, counts=counts, face_crop=req.face_crop, remove_bg=req.remove_bg,
+                         gamma=float(np.clip(req.gamma, 0.5, 4)), edge=float(np.clip(req.edge, 0, 1.5)),
+                         cut=float(np.clip(req.cut, 0, 0.8)), face_weight=float(np.clip(req.face_weight, 0, 1)),
+                         smooth=int(np.clip(req.smooth, 0, 2)), iters=int(np.clip(req.iters, 1, 100)), seed=req.seed,
+                         style=req.style if req.style in ("features", "classic") else "features",
+                         pen_mm=float(np.clip(req.pen_mm, 0.05, 3)), height_mm=float(np.clip(req.height_mm, 10, 400)))
+        r["ms"] = round((time.time() - t0) * 1000)
+        return r
+    except Exception as e:
+        fail(e)
+
+
+class FaceReq(BaseModel):
+    image: str                     # kleines Kamerabild (z. B. 640 px)
+
+
+@app.post("/api/face")
+def face(req: FaceReq):
+    try:
+        img = vision.decode_image(req.image)
+        h, w = img.shape[:2]
+        faces = oneline.detect_faces(img)
+        # mouth_ratio = Mundbreite / Augenabstand: steigt beim Lächeln (der Browser vergleicht mit dem Ruhewert)
+        return {"faces": [{"x": f["box"][0] / w, "y": f["box"][1] / h, "w": f["box"][2] / w, "h": f["box"][3] / h,
+                           "mouth_ratio": f["mouth_ratio"], "score": f["score"]} for f in faces]}
+    except Exception as e:
+        fail(e)
+
+
+# --------------------------------------------------------------------------- Mensch + KI zeichnen gemeinsam
+
+class DuetReq(BaseModel):
+    image: str                     # Kamerabild (von oben)
+    corners: list                  # Kalibrierung: Ecken des Arbeitsbereichs (0..1)
+    work_w: float
+    work_h: float
+    margin: float = 40
+    steps_per_mm: float = 10.5
+    pen_mm: float = 0.5
+    prompt: str = ""
+    strength: float = 0.65         # wie frei die KI mit der Skizze umgehen darf
+    n: int = 4
+    seed: int = 0
+
+
+@app.post("/api/duet")
+def duet_complete(req: DuetReq):
+    try:
+        t0 = time.time()
+        frame = vision.decode_image(req.image)
+        r = duet.complete(frame, req.corners, req.work_w, req.work_h, req.margin, req.prompt, DEVICE,
+                          n=int(np.clip(req.n, 1, 6)), strength=req.strength, seed=req.seed, pen_mm=req.pen_mm,
+                          steps_per_mm=req.steps_per_mm)
+        r["ms"] = round((time.time() - t0) * 1000)
+        return r
     except Exception as e:
         fail(e)
 
@@ -346,7 +449,21 @@ def main():
     ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 = auch im Netzwerk erreichbar")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--open", action="store_true", help="Browser öffnen, sobald der Server bereit ist")
+    ap.add_argument("--token", default=None, help="Zugangsschlüssel für Zugriffe von anderen Geräten")
     a = ap.parse_args()
+    global TOKEN
+    remote = a.host not in ("127.0.0.1", "localhost", "::1")
+    if a.token:
+        TOKEN = a.token
+    elif remote:
+        # Von außen erreichbar -> Schlüssel Pflicht. Einmal erzeugen und in ki/zugang.txt merken.
+        f = KI_DIR / "zugang.txt"
+        if not f.exists():
+            f.write_text(secrets.token_urlsafe(16), encoding="utf-8")
+        TOKEN = f.read_text(encoding="utf-8").strip()
+    if remote:
+        print("Von anderen Geräten erreichbar. Zugangsschlüssel (im Laptop unter KI → KI-Server eintragen):")
+        print("   ", TOKEN)
     url = f"http://{'localhost' if a.host in ('127.0.0.1', '0.0.0.0') else a.host}:{a.port}/"
     print(f"Plotlet KI-Server: {url}   (Beenden mit Strg+C)")
     print("Rechnet auf:", torch.cuda.get_device_name(0) if DEVICE.type == "cuda" else "CPU (langsam – keine CUDA-Grafikkarte gefunden)")

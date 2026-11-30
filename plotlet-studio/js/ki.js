@@ -27,12 +27,17 @@
 
   /* ================================================================ Server */
 
-  const base = () => ($('kiUrl').value || '').trim().replace(/\/+$/, '');
+  // Haupt-Server (z. B. PC zu Hause) und Reserve: die KI dieses Geräts (gleiche Adresse wie die Seite)
+  const primary = () => ($('kiUrl').value || '').trim().replace(/\/+$/, '');
+  const fallbackOn = () => !!primary() && $('kiFallback').checked;
+  const base = () => (ki.useFallback ? '' : primary());
+  // Zugangsschlüssel, wenn der KI-Server auf einem anderen PC läuft (z. B. zu Hause, Laptop am Stand)
+  const auth = () => { const t = ($('kiToken').value || '').trim(); return t && !ki.useFallback ? { 'X-Plotlet-Token': t } : {}; };
   async function api(path, body) {
     let r;
     try {
-      r = await fetch(base() + path, body === undefined ? {} : {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      r = await fetch(base() + path, body === undefined ? { headers: auth() } : {
+        method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, auth()), body: JSON.stringify(body)
       });
     } catch (e) { if (ki.server) { ki.server = null; checkServer(); } throw new Error('KI-Server nicht erreichbar'); }
     if (!r.ok) {
@@ -44,23 +49,43 @@
     return r.json();
   }
 
-  // Sucht den KI-Server; solange er nicht antwortet, alle 3 s erneut (z. B. während start-ki.bat noch PyTorch lädt)
+  async function probe(url, headers) {
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 8000);
+    let r;
+    try { r = await fetch(url + '/api/status', { signal: ctl.signal, cache: 'no-store', headers }); }
+    finally { clearTimeout(to); }
+    if (!r.ok) throw new Error(r.status === 404 ? 'Diese Seite läuft ohne KI-Server (start.bat statt start-ki.bat?)'
+      : r.status === 401 ? 'Zugangsschlüssel fehlt oder ist falsch (unten unter „KI-Server“ eintragen)' : 'Fehler ' + r.status);
+    return r.json();
+  }
+
+  // Sucht den KI-Server; solange er nicht antwortet, alle 3 s erneut (z. B. während start-ki.bat noch PyTorch lädt).
+  // Ist ein entfernter Server eingetragen und nicht erreichbar, springt die KI dieses Geräts ein (Notfall-Modus).
   let retryTimer = null, retries = 0;
   async function checkServer() {
     const el = $('kiStatus');
     clearTimeout(retryTimer);
     try {
-      const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 8000);
-      let r;
-      try { r = await fetch(base() + '/api/status', { signal: ctl.signal, cache: 'no-store' }); }
-      finally { clearTimeout(to); }
-      if (!r.ok) throw new Error(r.status === 404 ? 'Diese Seite läuft ohne KI-Server (start.bat statt start-ki.bat?)' : 'Fehler ' + r.status);
-      const s = await r.json();
+      let s, fallback = false;
+      try {
+        const t = ($('kiToken').value || '').trim();
+        s = await probe(primary(), t ? { 'X-Plotlet-Token': t } : {});
+      } catch (e) {
+        if (!fallbackOn()) throw e;
+        try { s = await probe('', {}); fallback = true; }
+        catch (e2) { throw e; }
+      }
+      if (fallback && !ki.useFallback) { log('Haupt-KI nicht erreichbar – Notfall-Modus: rechnet auf diesem Gerät.', 'warn'); toast('Notfall-Modus: KI rechnet auf diesem Gerät (langsamer)', true); }
+      if (!fallback && ki.useFallback) { log('Haupt-KI wieder erreichbar – Notfall-Modus beendet.', 'ok'); toast('Haupt-KI wieder verbunden'); }
+      ki.useFallback = fallback;
       retries = 0;
       ki.server = s;
-      const dev = s.gpu ? `${s.gpu.name} · ${fmt(s.gpu.vram_gb, 0)} GB` : 'CPU (ohne Grafikkarte – CLIPDraw ist sehr langsam)';
-      el.className = 'ki-status ok';
-      el.innerHTML = `<b>KI bereit</b><span>${app.esc(dev)}</span>`;
+      const dev = s.gpu ? `${s.gpu.name} · ${fmt(s.gpu.vram_gb, 0)} GB` : 'CPU (ohne Grafikkarte – langsamer, CLIPDraw/Bild-KI kaum nutzbar)';
+      el.className = 'ki-status ' + (fallback ? 'bad' : 'ok');
+      el.innerHTML = fallback
+        ? `<b>⚠ Notfall-Modus: KI auf diesem Gerät</b><span>Der Haupt-Server (${app.esc(primary())}) antwortet nicht. Porträts gehen weiter, dauern aber länger · ${app.esc(dev)}</span>`
+        : `<b>KI bereit</b><span>${app.esc(dev)}</span>`;
+      if (fallback) retryTimer = setTimeout(checkServer, 15000);      // regelmäßig prüfen, ob der Haupt-Server zurück ist
       $('kiDot').className = 'ki-dot on';
       const sel = $('clipModel'), cur = store.get('plotlet.ki.ui', {}).clipModel || sel.value;
       sel.innerHTML = Object.entries(s.clip_models).map(([k, l]) => `<option value="${k}">${app.esc(l)}</option>`).join('');
@@ -68,8 +93,9 @@
       if (s.task && s.task.status === 'running' && !ki.clip) pollClip(s.task.id);
     } catch (e) {
       ki.server = null;
+      ki.useFallback = false;
       retries++;
-      const why = e.name === 'AbortError' ? 'Keine Antwort (Zeitüberschreitung)' : e.message.includes('start.bat') ? e.message : 'Keine Verbindung';
+      const why = e.name === 'AbortError' ? 'Keine Antwort (Zeitüberschreitung)' : /start\.bat|Zugangsschlüssel/.test(e.message) ? e.message : 'Keine Verbindung';
       el.className = 'ki-status bad';
       el.innerHTML = `<b>KI-Server wird gesucht …</b><span>${app.esc(why)} – neuer Versuch alle 3 s${retries > 1 ? ` (${retries}.)` : ''}.
         Läuft das Fenster von <b>start-ki.bat</b>? Beim Start dauert es ein paar Sekunden, bis die KI bereit ist.${base() ? ` Eingestellte Adresse: ${app.esc(base())}` : ''}</span>`;
@@ -724,6 +750,8 @@
     $('btnFix').addEventListener('click', fixNow);
     $('btnKiRetry').addEventListener('click', checkServer);
     $('kiUrl').addEventListener('change', checkServer);
+    $('kiToken').addEventListener('change', checkServer);
+    $('kiFallback').addEventListener('change', checkServer);
 
     // Welche Karte ist aktiv? Bestimmt, was im Kamerafenster bearbeitet werden kann
     document.querySelectorAll('[data-pane="ki"] details[data-ki]').forEach(d => d.addEventListener('toggle', () => {
@@ -739,6 +767,18 @@
     else $('camInfo').textContent = 'Dieser Browser unterstützt keine Kameras.';
     updateButtons();
   }
+
+  // Für js/kiosk.js (Selfie-Modus, Eine-Linie-Porträt)
+  PL.ki = {
+    api, needServer, busy, pickFile,
+    get ready() { return !!ki.server; },
+    get fallback() { return !!ki.useFallback; },
+    get calib() { return ki.calib; },
+    get server() { return ki.server; },
+    checkServer, probe, primary,
+    get sel() { return ki.sel; },
+    startCamera: async () => { if (!camera.running()) { await camera.start($('camDevice').value); updateButtons(); } }
+  };
 
   init();
 })();

@@ -64,6 +64,63 @@ Die KI-Modelle werden beim ersten Gebrauch nach `ki/models` geladen: die Linien-
 | **Text → Zeichnung: CLIPDraw** (experimentell) | – (optional als Vorlage) | Bézier-Striche werden hunderte Male verschoben, bis CLIP den Text im Bild erkennt. Das Ergebnis ist bewusst abstrakt und kritzelig. Der Rasterizer ist eigener differenzierbarer PyTorch-Code, schwarz auf weiß mit fester Strichbreite. Mehr Striche (40+) und größere Modelle (bis ViT-L/14) helfen. |
 | **Zuschauen & korrigieren** | von oben auf die Karte | Siehe unten |
 
+### Eine-Linie-Porträt und Selfie-Modus
+
+Ein Porträt aus **einer einzigen Linie**, bei dem der Stift nie abhebt. Ablauf auf der GPU, etwa 1 s pro Variante:
+
+1. Gesicht finden (YuNet), Kopf und Schultern ausschneiden, Hintergrund per Personen-Segmentierung (DeepLabV3) entfernen
+2. **Gesichts-Segmentierung (SegFormer):** 19 Zonen wie Augen, Brauen, Lippen, Nase, Haut, Haare, Brille und Kleidung
+3. **Konturen als ganze Striche:** Gesichtsform, Augen, Brauen, Lippen, Frisur und Silhouette aus den Zonen; Nase, Lachfalten und Haarsträhnen aus der KI-Linienkarte
+4. **Schattierung** nur, wo sie hingehört (Augen voll, Haut nur in Schatten, Kleidung gar nicht): gewichtetes Stippling (Voronoi-Relaxation auf der GPU), zu kurzen Strichen verbunden
+5. **Eine Linie:** Alle Striche werden mit möglichst kurzen Verbindungen aneinandergereiht. Geschlossene Konturen werden an der nächstgelegenen Stelle betreten; anschließend folgt 2-opt auf der Reihenfolge.
+
+Stil *Punkte-Labyrinth* ist das klassische Verfahren (TSP-Art: Punkte nach Helligkeit, eine Rundreise durch alle).
+
+**Selfie-Modus** (Knopf „🙂 Selfie-Modus“ oben oder im Reiter *KI*): eine Vollbild-Ansicht für den Messestand.
+Die Person stellt sich vor die Kamera, beim Lächeln startet ein Countdown (oder *Foto jetzt* bzw. Leertaste). Die KI berechnet 3 Varianten mit der echten Plotzeit, die Person wählt eine, und der Plotter zeichnet sie mit Live-Fortschritt. Dazu kommt optional ein Gruß wie „KI-Con 2026“ auf der Karte. Esc beendet den Modus.
+
+### Messe-Betrieb: KI zu Hause, Laptop am Stand, Upload-Website in der Cloud
+
+| Gerät | Aufgabe | Start |
+|---|---|---|
+| **PC zu Hause** (Grafikkarte) | rechnet die KI | `start-ki-fern.bat` – zeigt den Zugangsschlüssel an (steht auch in `ki\zugang.txt`) |
+| **Laptop am Stand** | Selfie-Modus, Webcam, Plotter per USB, **Reserve-KI** | `start-ki.bat` (richtet beim ersten Mal eine CPU-KI ein; `start.bat` reicht, wenn keine Reserve gewünscht ist) |
+| **Google Cloud** | Upload-Website für Besucher-Handys | einmalig `cloud\deploy.ps1` |
+
+**Verbindung Laptop → PC zu Hause:** [Tailscale](https://tailscale.com) auf beiden Geräten installieren und mit demselben Konto anmelden. Das ist ein privates, verschlüsseltes Netz nur für deine Geräte, ohne Portfreigabe am Router. Im Laptop unter *KI → KI-Server* eintragen:
+- *Adresse:* `http://<PC-Name>:8000` (Name aus der Tailscale-App, z. B. `http://gaming-pc:8000`)
+- *Zugangsschlüssel:* der Schlüssel aus dem Fenster von `start-ki-fern.bat`
+
+Die Seite auf dem Laptop muss über `start.bat` (also `localhost`) laufen: Nur dann erlaubt der Browser USB (Web Serial) und die Kamera.
+
+**Upload-Website:** `powershell -ExecutionPolicy Bypass -File cloud\deploy.ps1 -Project <Google-Cloud-Projekt>`. Das Skript gibt die Website-Adresse und den Betreiber-Schlüssel aus. Beides im Laptop unter *KI → Handy-Uploads* eintragen. Danach erscheint im Selfie-Modus rechts ein QR-Code zur Website, darunter die eingegangenen Fotos. Ein Antippen zeichnet das Porträt; das Handy des Besuchers zeigt dabei „Wird gezeichnet“ und dann „Fertig – am Stand abholen“.
+
+**Datenschutz:** Besucher stimmen vor dem Upload zu. Fotos werden neu kodiert (ohne Ortsdaten), nach dem Plotten gelöscht, spätestens nach 24 Stunden (Dienst und Bucket-Regel). Der Eingang ist nur mit Betreiber-Schlüssel abrufbar, und Besucher können ihr Foto selbst zurückziehen.
+
+**Notfall-Modus:** Antwortet der PC zu Hause nicht, z. B. wegen Internet am Stand oder Tailscale, rechnet automatisch die KI des Laptops weiter. Ohne Grafikkarte dauert das etwa 7–15 s pro Porträt; die Statusanzeige zeigt dann „⚠ Notfall-Modus“. Sobald der PC wieder erreichbar ist, wechselt die App zurück. Abschaltbar unter *KI → KI-Server → Reserve*.
+
+### Am Messetag
+
+1. PC zu Hause: `start-ki-fern.bat` läuft, Tailscale an.
+2. Laptop: `start-ki.bat`, Kamera einschalten, Plotter per USB verbinden, Karte einlegen, Stift an den Startpunkt.
+3. Im Reiter *KI* auf **✅ Systemcheck** klicken. Er prüft Browser, KI-Server, Reserve-KI, Kamera (auch auf schwarzes Bild), Plotter, Website und Kalibrierung und rechnet ein Probe-Porträt. Jedes Problem kommt mit einem Hinweis, was zu tun ist.
+4. **📺 Beamer-Ansicht** öffnen, das Fenster auf den Beamer ziehen und F11 drücken. Es zeigt das Live-Kamerabild mit leuchtender Einblendung der noch kommenden Linien (mit Kalibrierung) oder eine animierte Karte, dazu Fortschritt, Nummer des Besuchers und QR-Code. Taste V wechselt die Ansicht.
+5. **🙂 Selfie-Modus** starten.
+
+### Digitale Kopie und Bewertung
+
+- Wer ein Foto über die Website geschickt hat, sieht nach dem Plotten auf dem Handy die **digitale Kopie** (nur Linien, als Bild speicherbar) und kann 1–5 Sterne geben.
+- Wer direkt am Stand fotografiert wurde, scannt auf dem Fertig-Bildschirm einen **QR-Code** zur digitalen Kopie. Bewerten kann man direkt am Bildschirm.
+- *KI → Handy-Uploads → ⭐ Bewertungen herunterladen* liefert eine CSV-Datei für die Auswertung. Bewertungen sind anonym und bleiben erhalten; Fotos und Zeichnungen werden nach spätestens 24 Stunden gelöscht.
+
+### Mensch + KI zeichnen
+
+Ein Besucher kritzelt ein paar Striche auf die Karte im Plotter. Im Reiter *KI → Mensch + KI zeichnen* wählt man eine Idee (Katze, Monster, Rakete … oder eigener Text) und klickt **Karte ansehen & ergänzen**. Die Kamera sieht die Karte von oben (Kalibrierung aus „Zuschauen & korrigieren“), Stable Diffusion entwickelt die Skizze weiter, und es werden nur die *neuen* Linien berechnet. Vier Varianten stehen zur Wahl, von dezent (Schnurrhaare) bis wild (ganze Figur drumherum). Der Plotter zeichnet die gewählte Ergänzung passgenau auf dieselbe Karte.
+
+### Auswertung
+
+`docs/auswertung/AUSWERTUNG.md` enthält die Messung der Wiedererkennbarkeit: 48 KI-generierte Testgesichter, Gesichtserkennungsnetz SFace, Ablationsstudie mit 95-%-Konfidenzintervallen, Linienlänge, Plotzeit und Sprünge. Reproduzieren: `ki\.venv\Scripts\python docsuswertung\evaluate.py`.
+
 ### Zuschauen & korrigieren
 
 1. **Kalibrieren**: Entweder *Karte erkennen* oder *Ecken setzen* und die vier orangen Punkte auf die Ecken des Arbeitsbereichs ziehen. Die dicke orange Kante ist die Start-Seite mit dem Nullpunkt; liegt sie falsch, *180° drehen*. Mit *Zeichnung einblenden* liegt die geplante Zeichnung (türkis) im Kamerabild und zeigt, ob alles passt.
@@ -79,11 +136,18 @@ Der KI-Server kann auch auf einem anderen PC laufen: dort `start-ki.bat --host 0
 
 | Datei | Inhalt |
 |---|---|
-| `ki/server.py` | FastAPI-Server: liefert die Web-App aus, `/api/status`, `/api/detect`, `/api/vectorize`, `/api/txt2img`, `/api/clipdraw`, `/api/task/<id>`, `/api/check` |
+| `ki/server.py` | FastAPI-Server: liefert die Web-App aus, `/api/status`, `/api/detect`, `/api/vectorize`, `/api/txt2img`, `/api/oneline`, `/api/face`, `/api/clipdraw`, `/api/task/<id>`, `/api/check` |
 | `ki/vision.py` | Papiererkennung, Entzerrung, Linienkarten, Skelett → Polylinien, Soll/Ist-Vergleich mit Versatzschätzung |
 | `ki/lineart.py` | Linien-KI (Gewichte aus `lllyasviel/Annotators`) |
 | `ki/clipdraw.py` | CLIPDraw mit eigenem differenzierbarem Rasterizer |
 | `ki/txt2img.py` | Bild-KI (Stable Diffusion Turbo) mit Stil-Vorlagen für Linienzeichnungen |
+| `ki/oneline.py` | Eine-Linie-Porträt: Gesicht, Segmentierung, Stippling (GPU), TSP |
+| `js/kiosk.js` | Selfie-Modus, Porträt-Karte, Eingang der Handy-Uploads, digitale Kopie, Bewertung |
+| `js/check.js` | Systemcheck für die Generalprobe |
+| `js/bridge.js`, `beamer.html` | Beamer-Ansicht (Live-Kamera mit AR-Einblendung), Verbindung per BroadcastChannel |
+| `js/duet.js`, `ki/duet.py` | Mensch + KI zeichnen gemeinsam (Stable Diffusion Bild-zu-Bild, nur neue Linien) |
+| `docs/auswertung/` | Auswertungsskript, Ergebnisse, Diagramme |
+| `cloud/` | Upload-Website (FastAPI auf Cloud Run, Google Cloud Storage), `deploy.ps1` |
 | `js/camera.js` | Kamera, Kamerafenster, ziehbare Vierecke, Homographie |
 | `js/ki.js` | Reiter *KI*, Prüfpunkte im Plot-Auftrag |
 

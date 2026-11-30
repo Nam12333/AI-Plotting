@@ -1489,9 +1489,33 @@ PL.hooks = PL.hooks || {};
     log('Willkommen bei Plotlet Studio. Stift an den Startpunkt (oben Mitte) stellen, dann verbinden.', 'info');
   }
 
+  // Ersetzt die ganze Karte in einem Schritt (Selfie-Modus). items: [{ polys, frame, name, kind, source, box }]
+  // box = Bereich in Schritten, in den das Objekt (Seitenverhältnis bleibt) eingepasst und zentriert wird
+  function setCard(items) {
+    if (jobActive()) return false;
+    pushUndo();
+    state.objects = [];
+    for (const it of items) {
+      const clean = it.polys.filter(p => p.length > 1);
+      if (!clean.length) continue;
+      const o = makeObject(clean, it.kind || 'ki', it.name || 'KI', it.source || {}, it.frame);
+      const b = it.box, bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+      o.scale = Math.min(bw / o.w, bh / o.h);
+      o.cx = (b.x0 + b.x1) / 2; o.cy = (b.y0 + b.y1) / 2;
+      state.objects.push(o);
+    }
+    state.sel = null;
+    changed(true);
+    computeNow();
+    return true;
+  }
+
   PL.app = {
     S, state, log, toast, jobActive, requestDraw, addPolys, plotPolys, drawnPolys, ensureResult, showTab,
-    fmtMm, mm, esc, safeRect,
+    fmtMm, mm, esc, safeRect, setCard,
+    textPolys: text => imp.textToPolys(text, { align: 'center', lineHeight: 1.5 }),
+    startPlot: () => startJob(0),
+    connect: () => (state.link ? Promise.resolve() : connect()),
     isConnected: () => !!state.link,
     // Tatsächliche Stiftposition weicht um (dx, dy) Schritte ab (z. B. Schrittverlust) -> nächste Fahrten gleichen das aus
     shiftPos(dx, dy) { state.pos.x += dx; state.pos.y += dy; updatePosUI(); }
