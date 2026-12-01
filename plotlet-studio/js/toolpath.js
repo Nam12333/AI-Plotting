@@ -18,7 +18,7 @@ PL.toolpath = (function () {
   }
 
   // polys: Polylinien in Papier-Schritten, Ursprung (0,0) = Startposition des Stifts.
-  function build(polys, m) {
+  function build(polys, m, liftEnds) {
     const cmds = [];
     let x = 0, y = 0, pen = 'up';
     const maxSeg = Math.max(50, m.maxSegment || 500);
@@ -56,10 +56,13 @@ PL.toolpath = (function () {
     };
 
     push({ t: 'Z', a: m.penUp, pen: 'up', x: 0, y: 0 });
+    let lastEnd;
     for (const p of polys) {
       if (!p.length) continue;
       const sx = Math.round(p[0][0]), sy = Math.round(p[0][1]);
-      if (pen === 'down' && Math.hypot(sx - x, sy - y) <= m.joinTol) {
+      const lift = liftEnds && (liftEnds.has(lastEnd) || liftEnds.has(p[0]));
+      lastEnd = p[p.length - 1];
+      if (!lift && pen === 'down' && Math.hypot(sx - x, sy - y) <= m.joinTol) {
         moveTo(sx, sy);
       } else {
         z('up');
@@ -110,5 +113,5 @@ PL.toolpath = (function () {
     return null;
   }
 
-  return { build: (polys, m) => fixMachineRounding(build(polys, m), m), stats, cmdTime, machineDelta, parseRaw };
+  return { build: (polys, m, liftEnds) => fixMachineRounding(build(polys, m, liftEnds), m), stats, cmdTime, machineDelta, parseRaw };
 })();

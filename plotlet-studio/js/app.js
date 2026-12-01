@@ -190,26 +190,39 @@ PL.hooks = PL.hooks || {};
     requestDraw();
   }
 
-  function computeNow() {
-    clearTimeout(computeTimer);
-    if (jobActive()) return;     // Während des Plots bleibt der Auftrag eingefroren
+  function planObjects(objects) {
     let polys = [];
-    for (const o of state.objects) {
+    // Die Endpunkte bleiben auch beim Umkehren eines Strichs erhalten.
+    const liftEnds = new WeakSet();
+    for (const o of objects) {
       if (o.hidden) continue;
-      const f = objXf(o);
-      for (const p of o.polys) if (p.length) polys.push(p.map(f));
+      const transform = objXf(o);
+      let paths = o.polys.filter(p => p.length).map(p => geo.dedupe(p.map(transform), 0.25));
+      if (S.clipToArea) paths = geo.clipRect(paths, safeRect());
+      for (let p of paths) {
+        if (S.simplify > 0) p = geo.simplify(p, S.simplify);
+        if (o.source && o.source.penLift) {
+          liftEnds.add(p[0]);
+          liftEnds.add(p[p.length - 1]);
+        }
+        polys.push(p);
+      }
     }
-    polys = polys.map(p => geo.dedupe(p, 0.25)).filter(p => p.length);
-    if (S.clipToArea) polys = geo.clipRect(polys, safeRect());
-    if (S.simplify > 0) polys = polys.map(p => geo.simplify(p, S.simplify));
     const travelBefore = geo.travelLength(polys, [0, 0]);
     if (S.optimize) polys = geo.optimizeOrder(polys, [0, 0]);
-    polys = geo.joinPolys(polys, S.joinTol);
-    const cmds = tp.build(polys, S);
+    polys = geo.joinPolys(polys, S.joinTol, liftEnds);
+    const cmds = tp.build(polys, S, liftEnds);
     const stats = tp.stats(cmds);
     stats.travelBefore = travelBefore;
     stats.polys = polys.length;
     stats.bbox = geo.bbox(polys);
+    return { polys, cmds, stats };
+  }
+
+  function computeNow() {
+    clearTimeout(computeTimer);
+    if (jobActive()) return;
+    const { polys, cmds, stats } = planObjects(state.objects);
     // Pfad für Leerfahrten
     const travel = new Path2D();
     let px = 0, py = 0;
@@ -1491,10 +1504,8 @@ PL.hooks = PL.hooks || {};
 
   // Ersetzt die ganze Karte in einem Schritt (Selfie-Modus). items: [{ polys, frame, name, kind, source, box }]
   // box = Bereich in Schritten, in den das Objekt (Seitenverhältnis bleibt) eingepasst und zentriert wird
-  function setCard(items) {
-    if (jobActive()) return false;
-    pushUndo();
-    state.objects = [];
+  function cardObjects(items) {
+    const objects = [];
     for (const it of items) {
       const clean = it.polys.filter(p => p.length > 1);
       if (!clean.length) continue;
@@ -1502,8 +1513,15 @@ PL.hooks = PL.hooks || {};
       const b = it.box, bw = b.x1 - b.x0, bh = b.y1 - b.y0;
       o.scale = Math.min(bw / o.w, bh / o.h);
       o.cx = (b.x0 + b.x1) / 2; o.cy = (b.y0 + b.y1) / 2;
-      state.objects.push(o);
+      objects.push(o);
     }
+    return objects;
+  }
+
+  function setCard(items) {
+    if (jobActive()) return false;
+    pushUndo();
+    state.objects = cardObjects(items);
     state.sel = null;
     changed(true);
     computeNow();
@@ -1513,6 +1531,7 @@ PL.hooks = PL.hooks || {};
   PL.app = {
     S, state, log, toast, jobActive, requestDraw, addPolys, plotPolys, drawnPolys, ensureResult, showTab,
     fmtMm, mm, esc, safeRect, setCard,
+    estimateCard: items => planObjects(cardObjects(items)).stats.ms,
     textPolys: text => imp.textToPolys(text, { align: 'center', lineHeight: 1.5 }),
     startPlot: () => startJob(0),
     connect: () => (state.link ? Promise.resolve() : connect()),

@@ -29,32 +29,30 @@
     return { portrait: { x0: r.x0, y0: r.y0, x1: split, y1: r.y1 }, text: { x0: split + 3 * S.stepsPerMm, y0: cy - th, x1: r.x1, y1: cy + th } };
   }
 
-  // Plotzeit wie beim echten Auftrag berechnen (gleiche Vereinfachung + Befehlserzeugung)
-  function estimateMs(poly, w, h) {
-    const b = layout().portrait, sc = Math.min((b.x1 - b.x0) / w, (b.y1 - b.y0) / h);
-    const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
-    let p = poly.map(([x, y]) => [cx + (x - w / 2) * sc, cy + (y - h / 2) * sc]);
-    p = PL.geo.dedupe(p, 0.25);
-    if (S.simplify > 0) p = PL.geo.simplify(p, S.simplify);
-    return PL.toolpath.stats(PL.toolpath.build([p], S)).ms;
-  }
-
-  // Legt Porträt (+ Gruß) als komplette Karte an
-  function placeOnCard(variant, res, label) {
+  function cardItems(variant, res, label) {
     const L = layout(), items = [{
       polys: variant.polys, frame: { x: 0, y: 0, w: res.w, h: res.h }, name: label || `Porträt (${variant.points} Punkte)`,
       kind: 'ki', box: L.portrait,
-      source: { info: `Eine-Linie-Porträt · ${variant.points} Punkte · ${Math.round(variant.length_px)} px Linie`, dataURL: res.photo, showRef: false }
+      source: { penLift: !!variant.pen_lift, info: `${variant.pen_lift ? 'Porträt mit Stiftheben' : 'Eine-Linie-Porträt'} · ${variant.points} Punkte · ${Math.round(variant.length_px)} px Linie`, dataURL: res.photo, showRef: false }
     }];
     if (L.text) {
       const tp = app.textPolys(greeting()), bb = PL.geo.bbox(tp);
       items.push({ polys: tp, frame: bb, name: greeting(), kind: 'text', box: L.text, source: { text: greeting(), align: 'center', lineHeight: 1.5 } });
     }
-    return app.setCard(items);
+    return items;
+  }
+
+  function placeOnCard(variant, res, label) {
+    return app.setCard(cardItems(variant, res, label));
   }
 
   async function compute(dataURL) {
-    return ki.api('/api/oneline', Object.assign({ image: dataURL }, params()));
+    const options = params();
+    const res = await ki.api('/api/oneline', Object.assign({ image: dataURL }, options));
+    if (options.style === 'penlift' && !res.variants.every(v => v.pen_lift)) {
+      throw new Error('Bitte den KI-Server auf die Version mit Stiftheben aktualisieren.');
+    }
+    return res;
   }
 
   /* ================================================================ Karte im KI-Reiter */
@@ -63,14 +61,14 @@
     if (!ki.needServer() || app.jobActive()) return;
     const btn = fromFile ? $('btnOlFile') : $('btnOlCam');
     ki.busy(btn, true, 'KI zeichnet …');
-    $('olInfo').textContent = 'Gesicht suchen, Hintergrund entfernen, Punkte verteilen, Linie legen …';
+    $('olInfo').textContent = 'Porträtvarianten werden gezeichnet …';
     try {
       if (!fromFile) await ki.startCamera();
       const img = fromFile ? await ki.pickFile() : await camera.grabFresh({ maxDim: 2000 });
       const res = await compute(img.dataURL);
       const grid = $('olGrid');
       grid.innerHTML = res.variants.map((v, i) => `<button data-i="${i}" title="Auf die Karte legen"><img src="${v.preview}" alt="Variante ${i + 1}">
-        <span>${v.points} Punkte · ${fmtMin(estimateMs(v.polys[0], res.w, res.h))}</span></button>`).join('');
+        <span>${v.points} Punkte · ${fmtMin(app.estimateCard(cardItems(v, res)))}</span></button>`).join('');
       grid.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
         if (placeOnCard(res.variants[+b.dataset.i], res)) {
           grid.querySelectorAll('button').forEach(x => x.classList.toggle('picked', x === b));
@@ -92,7 +90,7 @@
     el.innerHTML = `
       <header class="k-top">
         <div class="k-brand"><svg viewBox="0 0 32 32" width="30" height="30"><rect width="32" height="32" rx="8" fill="#5b8cff"/><path d="M7 23 C11 9 15 9 17 16 S23 23 25 9" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
-          <span>KI-Porträt <b>aus einer Linie</b></span></div>
+          <span>Dein <b>KI-Porträt</b></span></div>
         <ol class="k-steps"><li data-s="pose">Foto</li><li data-s="choose">Stil</li><li data-s="plot">Zeichnen</li></ol>
         <div class="k-top-r"><button class="k-icon" id="kFull" title="Vollbild">⛶</button><button class="k-icon" id="kExit" title="Selfie-Modus beenden (Esc)">✕</button></div>
       </header>
@@ -120,7 +118,7 @@
           <div><h2>Die KI zeichnet dein Porträt …</h2>
             <ul class="k-pipe" id="kPipe">
               <li>Gesicht finden</li><li>Hintergrund entfernen</li><li>Konturen erkennen (KI-Linien)</li>
-              <li>Tausende Punkte nach Helligkeit verteilen (GPU)</li><li>Eine Linie durch alle Punkte legen</li>
+              <li>Schatten zeichnen</li><li>Stiftwege planen</li>
             </ul></div>
         </div>
       </section>
@@ -148,7 +146,7 @@
       </section>
 
       <section class="k-step" data-step="done">
-        <div class="k-done"><div class="k-emoji">🎉</div><h2>Fertig!</h2><p id="kDoneText">Nimm deine Postkarte mit – gezeichnet aus einer einzigen Linie.</p>
+        <div class="k-done"><div class="k-emoji">🎉</div><h2>Fertig!</h2><p id="kDoneText">Dein Porträt ist fertig. Nimm deine Postkarte mit!</p>
           <div class="k-done-row">
             <div class="k-copy" id="kCopy" hidden><img id="kCopyQr" alt="QR-Code zur digitalen Kopie"><span>Scan für deine<br><b>digitale Kopie</b></span></div>
             <div class="k-rate"><p>Wie gefällt dir dein Porträt?</p><div class="k-stars" id="kStars"></div><div class="k-sub" id="kRateMsg"></div></div>
@@ -314,7 +312,7 @@
       <button class="k-var" data-i="${i}">
         <img src="${v.preview}" alt="Variante ${i + 1}">
         <b>${names[i] || 'Variante ' + (i + 1)}</b>
-        <span>${v.points.toLocaleString('de')} Punkte · ${fmtMin(estimateMs(v.polys[0], res.w, res.h))} zeichnen</span>
+        <span>${v.points.toLocaleString('de')} Punkte · ${fmtMin(app.estimateCard(cardItems(v, res)))} zeichnen</span>
       </button>`).join('');
     $('kVariants').querySelectorAll('.k-var').forEach(b => b.addEventListener('click', () => {
       const v = res.variants[+b.dataset.i];
@@ -329,19 +327,30 @@
   // ---- Zeichnen
 
   function drawPlotCanvas(frac) {
-    const c = $('kPlot'), x = c.getContext('2d'), res = K.res, v = K.variant;
-    if (!res || !v) return;
-    const p = v.polys[0], s = Math.min(c.width / res.w, c.height / res.h) * 0.94;
-    const ox = (c.width - res.w * s) / 2, oy = (c.height - res.h * s) / 2;
+    const c = $('kPlot'), x = c.getContext('2d');
+    const result = app.state.result;
+    if (!result) return;
+    const s = 0.94 * Math.min(c.width / S.workW, c.height / S.workH);
+    const ox = c.width / 2, oy = (c.height - S.workH * s) / 2;
     x.fillStyle = '#fbfaf6'; x.fillRect(0, 0, c.width, c.height);
     x.lineCap = 'round'; x.lineJoin = 'round';
-    const k = Math.max(0, Math.min(p.length, Math.round(frac * p.length)));
-    const path = (a, b) => { x.beginPath(); x.moveTo(ox + p[a][0] * s, oy + p[a][1] * s); for (let i = a + 1; i < b; i++) x.lineTo(ox + p[i][0] * s, oy + p[i][1] * s); x.stroke(); };
-    x.strokeStyle = frac > 0 ? '#d9d6ce' : '#1d2433'; x.lineWidth = 1.6;
-    path(0, p.length);
-    if (k > 1) { x.strokeStyle = '#1d2433'; x.lineWidth = 2.2; path(0, k); }
-    if (k > 0 && k < p.length) {   // Stiftspitze
-      x.fillStyle = '#5b8cff'; x.beginPath(); x.arc(ox + p[k - 1][0] * s, oy + p[k - 1][1] * s, 7, 0, Math.PI * 2); x.fill();
+    function draw(paths, color) {
+      x.strokeStyle = color; x.lineWidth = Math.max(1, S.penWidth * S.stepsPerMm * s);
+      x.beginPath();
+      for (const p of paths) {
+        x.moveTo(ox + p[0][0] * s, oy + p[0][1] * s);
+        for (let i = 1; i < p.length; i++) x.lineTo(ox + p[i][0] * s, oy + p[i][1] * s);
+      }
+      x.stroke();
+    }
+    draw(result.polys, frac > 0 ? '#d9d6ce' : '#1d2433');
+    if (frac > 0) {
+      const n = Math.round(frac * result.cmds.length);
+      draw(app.drawnPolys(result.cmds, n), '#1d2433');
+      if (n > 0 && n < result.cmds.length) {
+        const pos = result.cmds[n - 1];
+        x.fillStyle = '#5b8cff'; x.beginPath(); x.arc(ox + pos.x * s, oy + pos.y * s, 7, 0, Math.PI * 2); x.fill();
+      }
     }
   }
 
@@ -391,7 +400,7 @@
           if (up) { cloudStatus(up.id, 'fertig'); K.upload = null; refreshInbox(); }
           setupRating();
           $('kDoneText').textContent = up ? `Porträt Nr. ${up.code}${up.name ? ' für ' + up.name : ''} ist fertig – bitte am Stand abholen.`
-            : 'Nimm deine Postkarte mit – gezeichnet aus einer einzigen Linie.';
+            : 'Dein Porträt ist fertig. Nimm deine Postkarte mit!';
           if (!$('kiosk').hidden) go('done');
         }
         else { $('kPlotTitle').textContent = 'Gestoppt'; $('kPlotInfo').textContent = 'Der Plot wurde angehalten.'; $('kStart').hidden = false; $('kBack').hidden = false; $('kStop').hidden = true; }
@@ -403,8 +412,7 @@
 
   // Nur die Linien als SVG (kein Foto) – in Stiftbreite, so wie geplottet
   function drawingSVG(v, res) {
-    const p = v.polys[0], k = 1 / 1;
-    const d = 'M' + p.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L');
+    const d = v.polys.map(p => 'M' + p.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')).join('');
     const pen = (v.pen_px || 2).toFixed(2);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${res.w} ${res.h}" width="${res.w * 2}" height="${res.h * 2}">` +
       `<rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="none" stroke="#1d2433" stroke-width="${pen}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>KI-Porträt aus einer Linie</title>
+  <title>KI-Porträt</title>
   <meta name="theme-color" content="#0b0d12">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f6bff'/%3E%3Cpath d='M7 23 C11 9 15 9 17 16 S23 23 25 9' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
   <style>
@@ -63,8 +63,8 @@
   </header>
 
   <section id="form">
-    <h1>Dein Porträt aus <b>einer einzigen Linie</b></h1>
-    <p class="lead">Schick uns ein Selfie. Eine KI verwandelt es in eine einzige durchgehende Linie, und unser Roboter zeichnet sie am Stand auf eine Postkarte – für dich zum Mitnehmen.</p>
+    <h1>Dein Porträt <b>vom Plotter</b></h1>
+    <p class="lead">Schick uns ein Selfie. Eine KI erstellt daraus eine Zeichnung. Unser Roboter zeichnet dein Porträt am Stand auf eine Postkarte – für dich zum Mitnehmen.</p>
 
     <svg class="demo" viewBox="0 0 400 170" aria-hidden="true">
       <path d="M40 140 C60 60 110 40 150 70 S200 150 230 90 S300 20 330 80 S360 150 370 120" fill="none" stroke="#1d2433" stroke-width="3" stroke-linecap="round" stroke-dasharray="900" stroke-dashoffset="900">
@@ -112,7 +112,7 @@
     </div>
     <div class="card hidden" id="drawCard">
       <div class="small center">Deine digitale Kopie</div>
-      <img id="drawImg" class="drawimg" alt="Dein Porträt aus einer Linie">
+      <img id="drawImg" class="drawimg" alt="Dein Porträt">
       <a class="btn primary" id="drawDl" download="mein-ki-portraet.png" href="#">⬇️ Als Bild speichern</a>
       <p class="small center">Tipp: Bild gedrückt halten zum Teilen.</p>
     </div>
@@ -251,7 +251,7 @@
     $('form').classList.add('hidden'); $('result').classList.remove('hidden');
     document.querySelector('#result .done').classList.add('hidden');
     $('withdraw').parentElement.classList.add('hidden');
-    const h = document.createElement('h1'); h.innerHTML = 'Dein Porträt aus <b>einer Linie</b>';
+    const h = document.createElement('h1'); h.innerHTML = 'Dein Porträt <b>vom Plotter</b>';
     $('result').prepend(h);
     fetch(`/api/status/${m.id}?s=${encodeURIComponent(m.secret)}`).then(r => r.json()).then(st => {
       if (st.status === 'weg') { h.insertAdjacentHTML('afterend', '<p class="lead">Diese Zeichnung ist nicht mehr verfügbar (sie wird nach einem Tag gelöscht).</p>'); return; }

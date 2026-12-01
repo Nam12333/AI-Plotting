@@ -246,7 +246,7 @@ def one_line(req: OneLineReq):
                          gamma=float(np.clip(req.gamma, 0.5, 4)), edge=float(np.clip(req.edge, 0, 1.5)),
                          cut=float(np.clip(req.cut, 0, 0.8)), face_weight=float(np.clip(req.face_weight, 0, 1)),
                          smooth=int(np.clip(req.smooth, 0, 2)), iters=int(np.clip(req.iters, 1, 100)), seed=req.seed,
-                         style=req.style if req.style in ("features", "classic") else "features",
+                         style=req.style if req.style in ("features", "classic", "penlift") else "features",
                          pen_mm=float(np.clip(req.pen_mm, 0.05, 3)), height_mm=float(np.clip(req.height_mm, 10, 400)))
         r["ms"] = round((time.time() - t0) * 1000)
         return r

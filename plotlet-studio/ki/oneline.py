@@ -766,9 +766,13 @@ def smooth_path(p: np.ndarray, passes: int = 1) -> np.ndarray:
 
 def render_preview(path: np.ndarray, W: int, H: int, scale: int = 2, width: float = 2.6):
     """Vorschau in echter Stiftbreite (width = Stiftbreite in Pixeln der Arbeitsauflösung)."""
+    return render_strokes([path], W, H, scale, width)
+
+
+def render_strokes(strokes, W, H, scale=2, width=2.6):
     img = np.full((H * scale, W * scale, 3), 255, np.uint8)
-    a = np.round(path * scale * 16).astype(np.int32).reshape(-1, 1, 2)
-    cv2.polylines(img, [a], False, (51, 36, 29), max(1, round(width * scale)), cv2.LINE_AA, shift=4)
+    contours = [np.round(p * scale * 16).astype(np.int32).reshape(-1, 1, 2) for p in strokes]
+    cv2.polylines(img, contours, False, (51, 36, 29), max(1, round(width * scale)), cv2.LINE_AA, shift=4)
     return img
 
 
@@ -787,7 +791,10 @@ def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True
     t["segment"] = time.time() - t0
     t0 = time.time()
     # „features“: Gesichtszonen + Konturen (braucht ein erkanntes Gesicht), sonst klassisches Stippling
-    use_features = style == "features" and found
+    penlift = style == "penlift"
+    if penlift and face_crop and not found:
+        raise ValueError("Kein Gesicht erkannt. Bitte ein Foto mit gut sichtbarem Gesicht wählen.")
+    use_features = penlift or (style == "features" and found)
     if use_features:
         s = 768 / max(img.shape[:2])          # Qualität vor Tempo: höhere Arbeitsauflösung
         small = cv2.resize(img, (max(8, round(img.shape[1] * s)), max(8, round(img.shape[0] * s))), interpolation=cv2.INTER_AREA)
@@ -814,21 +821,28 @@ def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True
             sc = max(H, W) / 512
             tone = tpts if isinstance(tpts, list) else tone_strokes(tpts, 14 * sc)     # Flow-Striche oder Kritzel
             parts = order_strokes([smooth_path(q, 1) for q in strokes] + [smooth_path(q, 2) for q in tone], time_limit=8.0, return_parts=True)
-            if route:
-                parts = route_jumps(parts, pen_px)         # Sprünge über vorhandene Linien führen
-            path = np.vstack(parts)
+            if not len(parts):
+                raise ValueError("Keine Zeichenstriche gefunden. Bitte ein anderes Foto versuchen.")
+            if penlift:
+                paths = [p for p in parts if len(p) >= 2]
+            else:
+                if route:
+                    parts = route_jumps(parts, pen_px)
+                paths = [np.vstack(parts)]
         else:
-            path = smooth_path(tsp_path(pts), 1)
+            paths = [smooth_path(tsp_path(pts), 1)]
         if smooth:
-            path = chaikin(path, int(smooth))
+            paths = [chaikin(p, int(smooth)) for p in paths]
         tt = time.time() - t0
-        length = float(np.linalg.norm(np.diff(path, axis=0), axis=1).sum())
-        e = np.linalg.norm(np.diff(path, axis=0), axis=1)
+        if not paths:
+            raise ValueError("Keine Zeichenstriche gefunden. Bitte ein anderes Foto versuchen.")
+        e = np.concatenate([np.linalg.norm(np.diff(p, axis=0), axis=1) for p in paths])
+        length = float(e.sum())
         jumps = e[e > 6 * pen_px]
-        variants.append({"points": int(n), "polys": [np.round(path, 2).tolist()], "length_px": round(length, 1),
+        variants.append({"points": int(n), "pen_lift": penlift, "polys": [np.round(p, 2).tolist() for p in paths], "length_px": round(length, 1),
                          "jumps": int(len(jumps)), "jump_px": round(float(jumps.sum()), 1), "pen_px": round(pen_px, 3),
                          "t_stipple": round(ts, 2), "t_tsp": round(tt, 2),
-                         "preview": vision.encode_image(render_preview(path, W, H, width=pen_px), "png", max_dim=900)})
+                         "preview": vision.encode_image(render_strokes(paths, W, H, width=pen_px), "png", max_dim=900)})
     dens_img = (255 - dens * 255).astype(np.uint8)
     return {
         "variants": variants, "w": W, "h": H, "face": found, "timings": {k: round(v, 2) for k, v in t.items()},
