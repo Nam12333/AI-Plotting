@@ -8,14 +8,24 @@
 
   /* ================================================================ Gemeinsam: Porträt berechnen */
 
+  function updatePortraitControls() {
+    const disabled = $('olStyle').value === 'penlift';
+    $('olCut').disabled = disabled;
+    $('olFace').disabled = disabled;
+  }
+
   function params() {
+    const box = layout().portrait;
+    const widthMm = (box.x1 - box.x0) / S.stepsPerMm;
+    const heightMm = (box.y1 - box.y0) / S.stepsPerMm;
+    if (Math.min(widthMm, heightMm) < 1) throw new Error('Das Porträtfeld ist zu klein. Bitte Kartengröße und Rand prüfen.');
     const counts = ($('olCounts').value || '').split(/[,; ]+/).map(Number).filter(n => n >= 100).slice(0, 4);
     return {
       counts: counts.length ? counts : [1200, 2200, 3500],
       cut: parseFloat($('olCut').value), face_weight: parseFloat($('olFace').value), edge: parseFloat($('olEdge').value),
       remove_bg: $('olBg').checked, smooth: $('olSmooth').checked ? 1 : 0, face_crop: true, style: $('olStyle').value,
       // Stiftbreite und Plot-Höhe: Schraffur-Abstände und Vorschau stimmen dann mit dem Papier überein
-      pen_mm: S.penWidth, height_mm: (layout().portrait.y1 - layout().portrait.y0) / S.stepsPerMm,
+      pen_mm: S.penWidth, width_mm: widthMm, height_mm: heightMm,
       seed: Math.floor(Math.random() * 1e6)
     };
   }
@@ -43,7 +53,17 @@
   }
 
   function placeOnCard(variant, res, label) {
-    return app.setCard(cardItems(variant, res, label));
+    const items = cardItems(variant, res, label);
+    if (variant.pen_lift) {
+      const box = items[0].box;
+      const scale = Math.min((box.x1 - box.x0) / res.w, (box.y1 - box.y0) / res.h);
+      const penPx = S.penWidth * S.stepsPerMm / scale;
+      if (Math.abs(penPx - variant.pen_px) > 0.001) {
+        app.toast('Die Vorschau passt nicht zur Kartengröße oder Stiftbreite. Bitte das Porträt neu berechnen.', true);
+        return false;
+      }
+    }
+    return app.setCard(items);
   }
 
   async function compute(dataURL) {
@@ -580,6 +600,8 @@
 
   /* ================================================================ Start */
 
+  $('olStyle').addEventListener('change', updatePortraitControls);
+  updatePortraitControls();
   buildKiosk();
   $('btnKiosk').addEventListener('click', open);
   $('btnKioskTop').addEventListener('click', open);

@@ -778,7 +778,7 @@ def render_strokes(strokes, W, H, scale=2, width=2.6):
 
 def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True, gamma=2.5, edge=1.0,
          smooth=0, iters=30, seed=0, aspect=0.8, cut=0.4, face_weight=0.97, style="features",
-         pen_mm=0.5, height_mm=87.0, hatch=True, route=True):
+         pen_mm=0.5, height_mm=87.0, hatch=True, route=True, width_mm=None):
     t = {}
     t0 = time.time()
     face_box = None
@@ -806,7 +806,12 @@ def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True
         dens, small = density_map(img, device, mask, gamma=gamma, edge=edge, cut=cut, face_box=face_box, face_weight=face_weight)
     t["density"] = time.time() - t0
     H, W = small.shape[:2]
-    pen_px = pen_mm / (height_mm / H)            # Stiftbreite in Pixeln (Porträt wird auf height_mm Höhe geplottet)
+    mm_per_pixel = height_mm / H
+    if width_mm is not None:
+        if not math.isfinite(height_mm) or height_mm < 1:
+            raise ValueError("Das Porträtfeld ist zu klein. Bitte Kartengröße und Rand prüfen.")
+        mm_per_pixel = min(width_mm / W, mm_per_pixel)
+    pen_px = pen_mm / mm_per_pixel
     variants = []
     for n in counts:
         t0 = time.time()

@@ -115,6 +115,7 @@ label.check input { margin-top: 2px; }
 
 .row2, .row3 { display: grid; gap: 8px; margin: 8px 0; }
 .row2 { grid-template-columns: 1fr 1fr; }
+[data-ki="portrait"] label:has(input[type="range"]:disabled) { opacity: .55; }
 .row3 { grid-template-columns: 1fr 1fr 1fr; }
 .tight { gap: 6px; margin: 6px 0; }
 
