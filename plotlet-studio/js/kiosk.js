@@ -12,6 +12,9 @@
     const disabled = $('olStyle').value === 'penlift';
     $('olCut').disabled = disabled;
     $('olFace').disabled = disabled;
+    // Die Verbesserungsschleife gibt es nur für das Porträt mit Stiftheben
+    $('olRefine').disabled = !disabled;
+    $('olMaxMin').disabled = !disabled || !$('olRefine').checked;
   }
 
   function params() {
@@ -19,15 +22,27 @@
     const widthMm = (box.x1 - box.x0) / S.stepsPerMm;
     const heightMm = (box.y1 - box.y0) / S.stepsPerMm;
     if (Math.min(widthMm, heightMm) < 1) throw new Error('Das Porträtfeld ist zu klein. Bitte Kartengröße und Rand prüfen.');
-    const counts = ($('olCounts').value || '').split(/[,; ]+/).map(Number).filter(n => n >= 100).slice(0, 4);
-    return {
-      counts: counts.length ? counts : [1200, 2200, 3500],
+    const parsed = ($('olCounts').value || '').split(/[,; ]+/).map(Number).filter(n => n >= 100).slice(0, 4);
+    const counts = parsed.length ? parsed : [1200, 2200, 3500];
+    const style = $('olStyle').value, maxMin = parseFloat($('olMaxMin').value);
+    const p = {
+      counts,
       cut: parseFloat($('olCut').value), face_weight: parseFloat($('olFace').value), edge: parseFloat($('olEdge').value),
-      remove_bg: $('olBg').checked, smooth: $('olSmooth').checked ? 1 : 0, face_crop: true, style: $('olStyle').value,
+      remove_bg: $('olBg').checked, smooth: $('olSmooth').checked ? 1 : 0, face_crop: true, style,
       // Stiftbreite und Plot-Höhe: Schraffur-Abstände und Vorschau stimmen dann mit dem Papier überein
       pen_mm: S.penWidth, width_mm: widthMm, height_mm: heightMm,
       seed: Math.floor(Math.random() * 1e6)
     };
+    if (style === 'penlift' && $('olRefine').checked) {
+      // Etwa 15 s Rechenzeit insgesamt, aufgeteilt auf die Varianten; Plotzeit wie in dieser App geschätzt
+      Object.assign(p, {
+        refine: true, refine_seconds: Math.max(4, 15 / counts.length), max_plot_min: maxMin > 0 ? maxMin : null,
+        plotter: Object.assign({ box }, ...['workW', 'workH', 'margin', 'stepsPerMm', 'zDelay', 'msPerStep', 'simultaneous',
+          'maxSegment', 'optimize', 'simplify', 'joinTol', 'clipToArea', 'returnHome', 'cmdOverhead', 'yScale', 'invertX', 'invertY']
+          .map(k => ({ [k]: S[k] })))
+      });
+    }
+    return p;
   }
   const greeting = () => ($('olGreeting').value || '').trim();
 
@@ -601,6 +616,7 @@
   /* ================================================================ Start */
 
   $('olStyle').addEventListener('change', updatePortraitControls);
+  $('olRefine').addEventListener('change', updatePortraitControls);
   updatePortraitControls();
   buildKiosk();
   $('btnKiosk').addEventListener('click', open);
