@@ -235,6 +235,13 @@ class OneLineReq(BaseModel):
     smooth: int = 0                # Chaikin-Glättung (0 = eckig, 1 = weicher, mehr Befehle)
     iters: int = 30
     seed: int = 0
+    # Verbesserungsschleife (nur style="penlift", Standard aus): Rechenzeit-/Versuchslimit, Plotzeit-Limit in Minuten
+    # (leer = nicht länger als der Entwurf) und die Plotter-Einstellungen der App für die Zeitschätzung
+    refine: bool = False
+    refine_seconds: float = 15.0
+    refine_iters: int = 3000
+    max_plot_min: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    plotter: Optional[dict] = None
 
 
 @app.post("/api/oneline")
@@ -250,7 +257,10 @@ def one_line(req: OneLineReq):
                          style=req.style if req.style in ("features", "classic", "penlift") else "features",
                          pen_mm=float(np.clip(req.pen_mm, 0.05, 3)),
                          height_mm=req.height_mm if req.width_mm is not None else float(np.clip(req.height_mm, 10, 400)),
-                         width_mm=req.width_mm)
+                         width_mm=req.width_mm, refine=bool(req.refine),
+                         refine_seconds=float(np.clip(req.refine_seconds, 0.5, 120)),
+                         refine_iters=int(np.clip(req.refine_iters, 1, 100000)),
+                         max_plot_min=req.max_plot_min, plotter=req.plotter)
         r["ms"] = round((time.time() - t0) * 1000)
         return r
     except Exception as e:
