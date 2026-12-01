@@ -306,6 +306,10 @@ body.job-active .topbar-mid { pointer-events: none; opacity: .5; }
 /* ---------- Eine-Linie-Porträt */
 .ol-grid { grid-template-columns: 1fr 1fr 1fr; }
 .ol-grid button { aspect-ratio: 4 / 5; }
+.ol-grid .ol-metric { grid-column: 1 / -1; font-size: 12px; }
+.ol-grid .ol-metric canvas { position: static; width: 100%; max-width: 300px; height: 90px; display: block; }
+.ol-grid .ol-metric-txt { margin: 6px 0 4px; line-height: 1.45; }
+.ol-grid .ol-live { position: static; grid-column: 1 / -1; width: 100%; max-width: 260px; height: auto; aspect-ratio: 4 / 5; background: #fff; border: 2px solid var(--border); border-radius: 8px; }
 .ol-grid img { object-fit: contain; }
 
 /* ---------- Selfie-Modus (Vollbild, immer dunkel) */
@@ -362,6 +366,13 @@ body.job-active .topbar-mid { pointer-events: none; opacity: .5; }
 .k-pipe li.on::before { border-color: #5b8cff; border-right-color: transparent; animation: spin .8s linear infinite; }
 .k-pipe li.done { color: #cfd6e4; }
 .k-pipe li.done::before { content: "✓"; display: grid; place-items: center; background: #3ccf7f; border-color: #3ccf7f; color: #0b0d12; font-size: 14px; font-weight: 800; }
+.k-live { display: flex; gap: 28px; align-items: center; margin-top: 18px; }
+.k-sketch { position: static; width: 260px; height: auto; aspect-ratio: 4 / 5; background: #fff; border-radius: 14px; display: block; flex: none; }
+.k-metric { max-width: 340px; }
+.k-metric canvas { position: static; width: 320px; height: 110px; display: block; }
+.k-metric-txt { color: #e6e9f0; font-size: 18px; line-height: 1.5; margin-top: 10px; }
+.k-metric-txt small { color: #9aa1ad; font-size: 14px; }
+.k-metric-hint { color: #9aa1ad; font-size: 14px; line-height: 1.4; margin-top: 8px; }
 
 .k-variants { display: flex; gap: 24px; justify-content: center; flex-wrap: wrap; }
 .k-var { width: min(28vw, 340px); padding: 14px 14px 18px; border-radius: 22px; border: 2px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05); color: #fff; cursor: pointer; display: flex; flex-direction: column; gap: 8px; align-items: center; transition: transform .15s, border-color .15s; }
