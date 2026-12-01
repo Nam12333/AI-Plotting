@@ -78,6 +78,18 @@ Stil *Punkte-Labyrinth* ist das klassische Verfahren (TSP-Art: Punkte nach Helli
 
 Unter **KI → KI-Porträt → Stil** lässt sich auch **Porträt mit Stiftheben** wählen. Dabei zeichnet der Plotter Konturen und Schraffuren einzeln und hebt den Stift zwischen den Strichen. Die Auswahl gilt für Foto-Dateien, Kamera und Selfie-Modus. Der Modus verwendet die vorhandenen Porträtmodelle.
 
+**Verbesserungsschleife (optional, Standard aus):** Mit dem Haken *Verbesserungsschleife* prüft die KI ihren eigenen Stiftheben-Entwurf und bessert ihn nach (`ki/refine.py`). Sie rastert die Zeichnung in echter Stiftbreite und vergleicht sie mit dem Foto: Tonwert auf zwei Unschärfe-Stufen, Strafe für zu dunkle Flächen und für Striche, die auf Stiftbreite verschmelzen. Augen und Mund zählen dabei am stärksten. Dann verschiebt, glättet, kürzt, verlängert oder entfernt sie einzelne Striche und ergänzt Schraffur. Behalten wird die beste Variante innerhalb der Plotzeit, danach wird die Strichreihenfolge neu optimiert. Augen, Mund und Brauen bleiben unverändert, im Gesicht wird nur leicht verschoben, neue Striche kommen nur in Haare und an den Hals. Die Plotzeit wird wie in der App geschätzt (`ki/plotplan.py`, ein Test vergleicht beide). Läuft auf der CPU, ohne zusätzliche Pakete.
+
+| Parameter (`/api/oneline`, `oneline.make`) | Bedeutung | Standard |
+|---|---|---|
+| `refine` | Schleife einschalten (nur `style="penlift"`) | `false` |
+| `refine_seconds` | Rechenzeit je Variante | 15 s |
+| `refine_iters` | höchstens so viele Versuche | 3000 |
+| `max_plot_min` | Plotzeit-Limit in Minuten | leer = nicht länger als der Entwurf |
+| `plotter` | Einstellungen der App für die Zeitschätzung (Schritte/mm, ms/Schritt, Servozeit …, `box`) | Standardwerte der App |
+
+Vergleich A (eine Linie) / B (Stiftheben) / C (B + Schleife) mit Messwerten und Bildern: [`vergleich/ERGEBNISSE.md`](vergleich/ERGEBNISSE.md), neu erzeugen mit `ki\.venv\Scripts\python vergleich\vergleich.py`. Tests: `ki\.venv\Scripts\python -m unittest discover -s ki/tests`.
+
 **Selfie-Modus** (Knopf „🙂 Selfie-Modus“ oben oder im Reiter *KI*): eine Vollbild-Ansicht für den Messestand.
 Die Person stellt sich vor die Kamera, beim Lächeln startet ein Countdown (oder *Foto jetzt* bzw. Leertaste). Die KI berechnet 3 Varianten mit der echten Plotzeit, die Person wählt eine, und der Plotter zeichnet sie mit Live-Fortschritt. Dazu kommt optional ein Gruß wie „KI-Con 2026“ auf der Karte. Esc beendet den Modus.
 
