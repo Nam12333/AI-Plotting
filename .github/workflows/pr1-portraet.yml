@@ -11,7 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: e13b2b0f64a154c9746930dec49f5c6f5c1def50
+          ref: f3636f821185e61e0097ffddf563dcd32c185584
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -73,4 +74,38 @@ jobs:
                   assert (box_width / out["w"] < 920 / out["h"]) == (width == 800)
                   print("KARTENTEST", width, len(vs), "pen_px", pen, "stroke_groups", geom[4])
               browser.close()
+          PY
+      - name: Vergleich mit bisheriger Bildanalyse
+        working-directory: plotlet-studio
+        env:
+          PYTHONPATH: ki
+          HF_HUB_DISABLE_XET: "1"
+        run: |
+          git show HEAD^:plotlet-studio/ki/oneline.py > /tmp/previous_portrait.py
+          python - <<'PY'
+          import sys, time, statistics, cv2, torch
+          from unittest.mock import patch
+          import oneline
+          sys.path.insert(0, "/tmp")
+          import previous_portrait as old
+          photo = cv2.imread("docs/auswertung/testbilder/person_01.jpg")
+          dev = torch.device("cpu")
+          for mod in (old, oneline):
+              mod.make(photo, dev, counts=[2200], style="penlift", seed=0)
+          times = {old: [], oneline: []}
+          for mod in (old, oneline, oneline, old, old, oneline):
+              with patch.object(mod.lineart, "line_map", wraps=mod.lineart.line_map) as lm:
+                  t = time.perf_counter()
+                  r = mod.make(photo, dev, counts=[1200, 2200, 3500], style="penlift", seed=0)
+                  times[mod].append(time.perf_counter()-t)
+                  assert lm.call_count == (3 if mod is old else 1)
+                  assert r["face"] and all(v["pen_lift"] and len(v["polys"]) > 1 for v in r["variants"])
+          v = r["variants"][1]
+          print("BENCHMARK old new strokes", round(statistics.median(times[old]),3), round(statistics.median(times[oneline]),3), len(v["polys"]))
+          encoded = v["preview"].split(",", 1)[1]
+          for i in range(0, len(encoded), 2800):
+              print("PREVIEW_DATA", encoded[i:i+2800])
+          for hatch in (True,False):
+              v = oneline.make(photo, dev, counts=[1200], style="features", hatch=hatch)["variants"][0]
+              assert not v["pen_lift"] and len(v["polys"]) == 1
           PY
