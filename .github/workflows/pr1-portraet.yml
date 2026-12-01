@@ -1,4 +1,4 @@
-name: Porträtbeispiel für PR 1
+name: Zwei weitere Porträtbeispiele für PR 1
 on:
   push:
     branches: [codex/pr1-renderbeispiel]
@@ -6,13 +6,16 @@ permissions:
   contents: read
 jobs:
   render:
+    strategy:
+      fail-fast: false
+      matrix:
+        bild: ["03", "09"]
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 42114fe19b0a0c27e2b4a8a3c9cb14d2ad2d4911
-          fetch-depth: 3
+          ref: c907a85a843e24ab4e82405081633b2893437540
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -20,99 +23,25 @@ jobs:
       - name: CPU-Bibliotheken installieren
         run: |
           python -m pip install -q --index-url https://download.pytorch.org/whl/cpu torch==2.6.0 torchvision==0.21.0
-          python -m pip install -q 'numpy<2' 'opencv-python-headless<4.12' scipy scikit-image playwright fastapi uvicorn 'transformers==4.49.0' 'huggingface_hub<1'
-      - name: Foto und Gruß mit zwei Kartenformaten prüfen
+          python -m pip install -q 'numpy<2' 'opencv-python-headless<4.12' scipy scikit-image 'transformers==4.49.0' 'huggingface_hub<1'
+      - name: Vorschau aus dem Testgesicht erstellen
         working-directory: plotlet-studio
         env:
-          HF_HUB_DISABLE_XET: "1"
-        run: |
-          python ki/server.py > /tmp/portraet-server.log 2>&1 &
-          trap 'cat /tmp/portraet-server.log' EXIT
-          for i in {1..60}; do if curl -fsS http://localhost:8000/api/status >/dev/null 2>/dev/null; then break; fi; sleep 1; done
-          python - <<'PY'
-          from playwright.sync_api import sync_playwright
-          import shutil
-          with sync_playwright() as pw:
-              browser = pw.chromium.launch(executable_path=shutil.which("google-chrome"), args=["--no-sandbox"])
-              page = browser.new_page()
-              page.goto("http://localhost:8000")
-              page.click('[data-tab="ki"]')
-              style = page.locator("#olStyle")
-              style.select_option("penlift")
-              for key in ["olCut", "olFace"]:
-                  assert page.locator("#"+key).is_disabled()
-              style.select_option("classic")
-              assert page.locator("#olCut").is_enabled() and page.locator("#olFace").is_enabled()
-              style.select_option("penlift")
-              page.reload()
-              page.click('[data-tab="ki"]')
-              assert page.locator("#olCut").is_disabled() and page.locator("#olFace").is_disabled()
-              page.wait_for_function("() => PL.ki.ready")
-              page.fill("#olGreeting", "KI-Con 2026")
-              for width, counts in [(1600, "1200,2200,3500"), (800, "2200")]:
-                  page.evaluate("(w) => { PL.app.S.workW = w; }", width)
-                  page.fill("#olCounts", counts)
-                  with page.expect_response(lambda r: r.url.endswith("/api/oneline"), timeout=300000) as response:
-                      with page.expect_file_chooser() as picker:
-                          page.click("#btnOlFile")
-                      picker.value.set_files("docs/auswertung/testbilder/person_01.jpg")
-                  resp = response.value
-                  assert resp.ok, resp.text()[:400]
-                  out = resp.json()
-                  vs = out["variants"]
-                  assert len(vs) == len(counts.split(","))
-                  page.locator("#olGrid button").first.click()
-                  geom = page.evaluate("""() => {
-                      const [portrait, greeting] = PL.app.state.objects;
-                      return [portrait.scale, PL.app.S.penWidth, PL.app.S.stepsPerMm, greeting.source.text, PL.app.state.result.stats.lifts];
-                  }""")
-                  assert geom[3] == "KI-Con 2026" and geom[4] >= len(vs[0]["polys"])
-                  pen = geom[1] * geom[2] / geom[0]
-                  for v in vs:
-                      assert v["pen_lift"] and abs(v["pen_px"] - pen) <= 0.00051
-                  box_width = (width - 80) * 0.62
-                  assert (box_width / out["w"] < 920 / out["h"]) == (width == 800)
-                  print("KARTENTEST", width, len(vs), "pen_px", pen, "stroke_groups", geom[4])
-              browser.close()
-          PY
-      - name: Vergleich mit bisheriger Bildanalyse
-        working-directory: plotlet-studio
-        env:
+          BILD: ${{ matrix.bild }}
           PYTHONPATH: ki
           HF_HUB_DISABLE_XET: "1"
         run: |
-          git show HEAD^^:plotlet-studio/ki/oneline.py > /tmp/previous_portrait.py
           python - <<'PY'
-          import sys, time, statistics, cv2, torch
-          from unittest.mock import patch
+          import os, cv2, torch
           import oneline
-          sys.path.insert(0, "/tmp")
-          import previous_portrait as old
-          photo = cv2.imread("docs/auswertung/testbilder/person_01.jpg")
-          import numpy as np
-          g = np.full((100, 100), 200, np.uint8)
-          assert oneline.iris_from_photo(g, [50, 50], 80, 4) is None
-          g[50:51, 35:65] = 15
-          assert oneline.iris_from_photo(g, [50, 50], 80, 4) is None
-          cv2.circle(g, (50, 50), 6, 15, -1)
-          assert oneline.iris_from_photo(g, [50, 50], 80, 4) is not None
-          dev = torch.device("cpu")
-          for mod in (old, oneline):
-              mod.make(photo, dev, counts=[2200], style="penlift", seed=0)
-          times = {old: [], oneline: []}
-          for mod in (old, oneline, oneline, old, old, oneline):
-              with patch.object(mod.lineart, "line_map", wraps=mod.lineart.line_map) as lm:
-                  t = time.perf_counter()
-                  r = mod.make(photo, dev, counts=[1200, 2200, 3500], style="penlift", seed=0)
-                  times[mod].append(time.perf_counter()-t)
-                  assert lm.call_count == (3 if mod is old else 1)
-                  assert r["face"] and all(v["pen_lift"] and len(v["polys"]) > 1 for v in r["variants"])
-          v = r["variants"][1]
-          print("BENCHMARK old new strokes", round(statistics.median(times[old]),3), round(statistics.median(times[oneline]),3), len(v["polys"]))
+          bild = os.environ["BILD"]
+          photo = cv2.imread(f"docs/auswertung/testbilder/person_{bild}.jpg")
+          assert photo is not None
+          r = oneline.make(photo, torch.device("cpu"), style="penlift", counts=[2200], seed=0)
+          v = r["variants"][0]
+          assert r["face"] and v["pen_lift"] and len(v["polys"]) > 1
+          print("BILD", bild, "STROKES", len(v["polys"]), "LENGTH", v["length_px"])
           encoded = v["preview"].split(",", 1)[1]
           for i in range(0, len(encoded), 2800):
               print("PREVIEW_DATA", encoded[i:i+2800])
-          for hatch in (True,False):
-              v = oneline.make(photo, dev, counts=[1200], style="features", hatch=hatch)["variants"][0]
-              assert not v["pen_lift"] and len(v["polys"]) == 1
           PY
