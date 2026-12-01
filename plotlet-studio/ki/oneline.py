@@ -64,10 +64,11 @@ def detect_faces(img: np.ndarray, smile: bool = False):
     return out
 
 
-def portrait_crop(img: np.ndarray, aspect: float = 0.8):
+def portrait_crop(img: np.ndarray, aspect: float = 0.8, faces=None):
     """Kopf + Schultern um das größte Gesicht (Breite/Höhe = aspect). Ohne Gesicht: mittiger Ausschnitt."""
     h, w = img.shape[:2]
-    faces = detect_faces(img)
+    if faces is None:
+        faces = detect_faces(img)
     if faces:
         x, y, fw, fh = faces[0]["box"]
         ch = fh * 3.0
@@ -369,20 +370,19 @@ def _mask_contours(mask: np.ndarray, min_area: float, eps: float, blur: float):
     return out
 
 
-def _resample_poly(p: np.ndarray, step: float) -> np.ndarray:
+def _resample_poly(p: np.ndarray, step: float, keep_ends: bool = False) -> np.ndarray:
     seg = np.linalg.norm(np.diff(p, axis=0), axis=1)
     cum = np.concatenate([[0], np.cumsum(seg)])
     if cum[-1] < step:
-        return p[:1]
+        return p[[0, -1]] if keep_ends and cum[-1] > 0 else p[:1]
     t = np.arange(0, cum[-1], step)
+    if keep_ends:
+        t = np.append(t, cum[-1])
     return np.stack([np.interp(t, cum, p[:, 0]), np.interp(t, cum, p[:, 1])], 1)
 
 
-def feature_points(small: np.ndarray, labels: np.ndarray, person, device, n: int, seed: int = 0,
-                   gamma: float = 2.0, cut: float = 0.35, contour_share: float = 0.55, detail: float = 1.0, iters: int = 30,
-                   hatch: bool = True, pen_px: float = None):
-    """Punkte für das Porträt: echte Konturen (Gesichtsform, Augen, Brauen, Lippen, Haare, Schultern, Falten)
-    als dichte Punktketten + Schattierung nur dort, wo sie hingehört."""
+def prepare_contours(small, labels, person, device, detail, pen_px, penlift, eyes):
+    """Erkennt die Konturen einmal für alle Punktbudgets eines Fotos."""
     H, W = labels.shape
     sc = max(H, W) / 512
     lab = labels.copy()
@@ -399,12 +399,30 @@ def feature_points(small: np.ndarray, labels: np.ndarray, person, device, n: int
     # KI-Linien: Nase, Lachfalten, Haarsträhnen, Kragen – aber nicht dort, wo schon eine Kontur liegt
     # (sonst entstehen doppelte Linien, die mit einem echten Stift zu Klecksen verlaufen)
     pen = pen_px if pen_px else 4.4 * sc / 1.5
-    ink = vision.normalize_ink(lineart.line_map(small, "realistic", device, resolution=max(W, H)))
+    ink = vision.normalize_ink(lineart.line_map(small, "realistic", device, resolution=max(W, H))) if detail > 0 else None
     drawn = np.zeros((H, W), np.uint8)
     for _, qs in groups:
         for q in qs:
             cv2.polylines(drawn, [np.int32(q).reshape(-1, 1, 2)], False, 1, max(1, int(round(4 * pen))))
-    ink = ink * (1 - drawn)
+    # Feine Lid- und Lippenlinien bekommen ein eigenes Längenlimit. YuNet lokalisiert
+    # auch Augen hinter einer Brille; die Strichform selbst kommt aus dem Foto.
+    fine = np.zeros((H, W), np.uint8)
+    if penlift and detail > 0:
+        fine[np.isin(lab, [LEYE, REYE, MOUTH, ULIP, LLIP])] = 1
+        if eyes is not None:
+            span = np.linalg.norm(eyes[0] - eyes[1])
+            axes = (max(1, round(0.23 * span)), max(1, round(0.13 * span)))
+            for center in eyes:
+                cv2.ellipse(fine, tuple(np.rint(center).astype(int)), axes, 0, 0, 360, 1, -1)
+        # Bereits gezeichnete Konturen aussparen, aber unmittelbar benachbarte
+        # Details behalten, wenn sie in echter Stiftbreite getrennt bleiben.
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(pen) | 1, int(pen) | 1))
+        occupied = cv2.erode(drawn, kernel)
+        strokes = vision.vectorize_map(ink * fine * (1 - occupied), 0.43 / max(detail, 0.3),
+                                      max(4 * sc, 2.5 * pen), close=False)
+        groups.append((0, [np.asarray(p, np.float64) for p in strokes]))
+    if ink is not None:
+        ink = ink * (1 - drawn) * (1 - fine)
     inner = cv2.dilate(face.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
     hair = np.isin(lab, [HAIR, HAT])
     for prio, region, thr, minl, minpen in ((1, inner, 0.45, 14, 9), (4, hair, 0.55, 22, 9), (5, np.isin(lab, [NECK, CLOTH]), 0.6, 30, 25)):
@@ -415,9 +433,17 @@ def feature_points(small: np.ndarray, labels: np.ndarray, person, device, n: int
     # Aneinanderstoßende Stücke zusammenfassen und Krümel weglassen (jedes Stück kostet sonst eine Verbindungslinie)
     merged = []
     for prio, qs in groups:
-        qs = vision.merge_polylines([q.tolist() for q in qs], tol=3.5 * sc)
+        if not penlift:
+            qs = vision.merge_polylines([q.tolist() for q in qs], tol=3.5 * sc)
         merged.append((prio, [np.asarray(q, np.float64) for q in qs if len(q) >= 2 and vision.poly_len(q) >= 8 * sc]))
-    groups = merged
+    return lab, merged
+
+
+def feature_points(small, lab, groups, device, n, seed=0, gamma=2.0, cut=0.35,
+                   contour_share=0.55, iters=30, hatch=True, pen_px=None, penlift=False, flow_field=None, eyes=None):
+    """Verteilt das jeweilige Punktebudget auf Konturen und Schraffur."""
+    H, W = lab.shape
+    sc = max(H, W) / 512
     # 2) Punkte-Budget: Konturen bekommen contour_share der Punkte
     budget = max(50, int(n * contour_share))
     lines = sorted(((prio, q) for prio, qs in groups for q in qs), key=lambda t: t[0])
@@ -431,7 +457,7 @@ def feature_points(small: np.ndarray, labels: np.ndarray, person, device, n: int
                 continue
             keep.append((prio, q)); acc += L
         lines = keep
-    strokes = [_resample_poly(q, step) for _, q in lines]
+    strokes = [_resample_poly(q, step, keep_ends=penlift) for _, q in lines]
     strokes = [q for q in strokes if len(q) >= 2]
     cpts = np.vstack(strokes) if strokes else np.zeros((0, 2))
     # 3) Schattierung: Tonwert × Zonen-Gewicht, nicht direkt auf den Konturen
@@ -439,19 +465,11 @@ def feature_points(small: np.ndarray, labels: np.ndarray, person, device, n: int
     g = gray.astype(np.float32) / 255
     lo, hi = np.percentile(g[lab != BG], 2) if (lab != BG).any() else 0, np.percentile(g, 99)
     g = np.clip((g - lo) / max(hi - lo, 1e-3), 0, 1)
-    dark = np.clip((1 - g - cut) / (1 - cut), 0, 1) ** gamma
-    dens = dark * TONE[lab]
     near = np.zeros((H, W), np.uint8)
     for q in cpts.astype(np.int32):
         if 0 <= q[1] < H and 0 <= q[0] < W:
             near[q[1], q[0]] = 1
     near = cv2.dilate(near, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(7 * sc) | 1, int(7 * sc) | 1)))
-    dens = dens * (1 - 0.85 * near)
-    dens[dens < 0.03] = 0
-    # Schattierung nach echter Dunkelheit dosieren (helle Bilder bekommen weniger Kritzel statt erzwungener Punkte)
-    n_tone = max(0, n - len(cpts))
-    spacing = 5.0 * sc * math.sqrt(2200 / max(n, 200))      # mehr Punkte = dichtere Schattierung
-    n_tone = min(n_tone, int(dens.sum() / spacing ** 2), int((dens > 0).sum() * 0.5))
     if hatch:
         # Eigene Dichte für die Schraffur: Haare voll, Hautschatten mittel, Augen/Brauen/Lippen nicht (sind Konturen)
         FLOW = np.zeros(19, np.float32)
@@ -464,8 +482,16 @@ def feature_points(small: np.ndarray, labels: np.ndarray, person, device, n: int
         pen = pen_px if pen_px else 4.4 * sc / 1.5
         d_min = 1.6 * pen * math.sqrt(2200 / max(n, 200))   # mehr Punkte = dichtere Schraffur
         d_min = max(d_min, 1.25 * pen)
-        flows = flow_strokes(vision.to_gray(small), fd, d_min, d_min * 5, sc, seed=seed)
-        return strokes + pupil_strokes(vision.to_gray(small), lab, sc, pen), flows, fd
+        flows = flow_strokes(flow_field, fd, d_min, d_min * 5, sc, seed=seed)
+        return strokes + pupil_strokes(vision.to_gray(small), lab, sc, pen, eyes), flows, fd
+    dark = np.clip((1 - g - cut) / (1 - cut), 0, 1) ** gamma
+    dens = dark * TONE[lab]
+    dens = dens * (1 - 0.85 * near)
+    dens[dens < 0.03] = 0
+    # Schattierung nach echter Dunkelheit dosieren (helle Bilder bekommen weniger Kritzel statt erzwungener Punkte)
+    n_tone = max(0, n - len(cpts))
+    spacing = 5.0 * sc * math.sqrt(2200 / max(n, 200))      # mehr Punkte = dichtere Schattierung
+    n_tone = min(n_tone, int(dens.sum() / spacing ** 2), int((dens > 0).sum() * 0.5))
     tpts = stipple(dens, n_tone, device, iters=iters, seed=seed) if n_tone >= 20 else np.zeros((0, 2))
     return strokes, tpts, dens
 
@@ -658,12 +684,12 @@ def orientation_field(gray: np.ndarray, sigma: float):
     return tx / n, ty / n
 
 
-def flow_strokes(gray: np.ndarray, dens: np.ndarray, d_min: float, d_max: float, sc: float, seed: int = 0,
+def flow_strokes(field, dens: np.ndarray, d_min: float, d_max: float, sc: float, seed: int = 0,
                  max_len: float = 90, max_seeds: int = 6000):
     """Gleichmäßig verteilte Striche entlang der Bildstruktur (nach Jobard & Lefer): dicht, wo es dunkel ist,
     weit auseinander, wo es hell ist. Haare werden zu Strähnen, Schatten zu Schraffur."""
     H, W = dens.shape
-    tx, ty = orientation_field(gray, 3.0 * sc)
+    tx, ty = field
     cell = max(1.0, d_min)
     grid = {}
 
@@ -731,7 +757,34 @@ def flow_strokes(gray: np.ndarray, dens: np.ndarray, d_min: float, d_max: float,
     return strokes
 
 
-def pupil_strokes(gray: np.ndarray, labels: np.ndarray, sc: float, pen: float = 1.0):
+def iris_from_photo(gray, center, span, pen):
+    """Sucht an einem YuNet-Augenpunkt einen kompakten dunklen Kern hinter dem Brillenglas."""
+    x, y = center
+    half_w, half_h = 0.19 * span, 0.115 * span
+    x0, y0 = max(0, int(x - half_w)), max(0, int(y - half_h))
+    patch = gray[y0:int(y + half_h) + 1, x0:int(x + half_w) + 1]
+    if min(patch.shape) < 5 or span < 5 * pen:
+        return None
+    low, high = np.percentile(patch, [10, 80])
+    if high - low < 25:
+        return None
+    mask = (patch < low + 0.29 * (high - low)).astype(np.uint8)
+    # Dünne Lider bzw. Brillenränder haben nur wenig zusammenhängende dunkle Fläche.
+    mask[[0, -1], :] = 0
+    mask[:, [0, -1]] = 0
+    radius = cv2.distanceTransform(mask, cv2.DIST_L2, 5)
+    yy, xx = np.ogrid[:patch.shape[0], :patch.shape[1]]
+    distance = ((xx + x0 - x) / half_w) ** 2 + ((yy + y0 - y) / half_h) ** 2
+    iy, ix = np.unravel_index(np.argmax(radius * np.exp(-2 * distance)), radius.shape)
+    core = float(radius[iy, ix])
+    if core < max(0.55 * pen, 0.026 * span) or distance[iy, ix] > 0.7:
+        return None
+    # Kurzer Strich mit runden Kappen: ein dunkles Zentrum in tatsächlicher Stiftbreite.
+    dx = max(0.15 * pen, min(core, 0.065 * span) - pen / 2)
+    return np.array([[x0 + ix - dx, y0 + iy], [x0 + ix + dx, y0 + iy]])
+
+
+def pupil_strokes(gray: np.ndarray, labels: np.ndarray, sc: float, pen: float = 1.0, eyes=None):
     """Pupille/Iris in jedem Auge als kleine Spirale – macht den Blick lebendig."""
     out = []
     g = cv2.GaussianBlur(gray, (0, 0), 1.5 * sc)
@@ -750,6 +803,14 @@ def pupil_strokes(gray: np.ndarray, labels: np.ndarray, sc: float, pen: float = 
             t = np.linspace(0, turns * 2 * np.pi, 30)
             rr = r * (1 - t / t[-1] * 0.8)
             out.append(np.stack([cx + rr * np.cos(t), cy + rr * np.sin(t)], 1))
+    if eyes is not None:
+        span = np.linalg.norm(eyes[0] - eyes[1])
+        for eye in eyes:
+            if any(np.linalg.norm(p.mean(axis=0) - eye) < 0.22 * span for p in out):
+                continue
+            pupil = iris_from_photo(gray, eye, span, pen)
+            if pupil is not None:
+                out.append(pupil)
     return out
 
 
@@ -766,20 +827,30 @@ def smooth_path(p: np.ndarray, passes: int = 1) -> np.ndarray:
 
 def render_preview(path: np.ndarray, W: int, H: int, scale: int = 2, width: float = 2.6):
     """Vorschau in echter Stiftbreite (width = Stiftbreite in Pixeln der Arbeitsauflösung)."""
+    return render_strokes([path], W, H, scale, width)
+
+
+def render_strokes(strokes, W, H, scale=2, width=2.6):
     img = np.full((H * scale, W * scale, 3), 255, np.uint8)
-    a = np.round(path * scale * 16).astype(np.int32).reshape(-1, 1, 2)
-    cv2.polylines(img, [a], False, (51, 36, 29), max(1, round(width * scale)), cv2.LINE_AA, shift=4)
+    contours = [np.round(p * scale * 16).astype(np.int32).reshape(-1, 1, 2) for p in strokes]
+    cv2.polylines(img, contours, False, (51, 36, 29), max(1, round(width * scale)), cv2.LINE_AA, shift=4)
     return img
 
 
 def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True, gamma=2.5, edge=1.0,
          smooth=0, iters=30, seed=0, aspect=0.8, cut=0.4, face_weight=0.97, style="features",
-         pen_mm=0.5, height_mm=87.0, hatch=True, route=True):
+         pen_mm=0.5, height_mm=87.0, hatch=True, route=True, width_mm=None):
     t = {}
     t0 = time.time()
     face_box = None
+    eyes = None
     if face_crop:
-        img, face_box = portrait_crop(img, aspect)
+        faces = detect_faces(img)
+        img, face_box = portrait_crop(img, aspect, faces)
+        if faces and style == "penlift":
+            face = faces[0]
+            offset = np.asarray(face_box[:2]) - face["box"][:2]
+            eyes = np.asarray(face["landmarks"][:2]) + offset
     found = face_box is not None
     t["crop"] = time.time() - t0
     t0 = time.time()
@@ -787,7 +858,10 @@ def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True
     t["segment"] = time.time() - t0
     t0 = time.time()
     # „features“: Gesichtszonen + Konturen (braucht ein erkanntes Gesicht), sonst klassisches Stippling
-    use_features = style == "features" and found
+    penlift = style == "penlift"
+    if penlift and face_crop and not found:
+        raise ValueError("Kein Gesicht erkannt. Bitte ein Foto mit gut sichtbarem Gesicht wählen.")
+    use_features = penlift or (style == "features" and found)
     if use_features:
         s = 768 / max(img.shape[:2])          # Qualität vor Tempo: höhere Arbeitsauflösung
         small = cv2.resize(img, (max(8, round(img.shape[1] * s)), max(8, round(img.shape[0] * s))), interpolation=cv2.INTER_AREA)
@@ -799,13 +873,25 @@ def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True
         dens, small = density_map(img, device, mask, gamma=gamma, edge=edge, cut=cut, face_box=face_box, face_weight=face_weight)
     t["density"] = time.time() - t0
     H, W = small.shape[:2]
-    pen_px = pen_mm / (height_mm / H)            # Stiftbreite in Pixeln (Porträt wird auf height_mm Höhe geplottet)
+    mm_per_pixel = height_mm / H
+    if width_mm is not None:
+        if not math.isfinite(height_mm) or height_mm < 1:
+            raise ValueError("Das Porträtfeld ist zu klein. Bitte Kartengröße und Rand prüfen.")
+        mm_per_pixel = min(width_mm / W, mm_per_pixel)
+    pen_px = pen_mm / mm_per_pixel
+    if use_features:
+        contour_start = time.perf_counter()
+        if eyes is not None:
+            eyes *= [W / img.shape[1], H / img.shape[0]]
+        lab, groups = prepare_contours(small, labels, pm, device, edge, pen_px, penlift, eyes)
+        flow_field = orientation_field(vision.to_gray(small), 3.0 * max(H, W) / 512) if hatch else None
+        t["contours"] = time.perf_counter() - contour_start
     variants = []
     for n in counts:
         t0 = time.time()
         if use_features:
-            strokes, tpts, dens = feature_points(small, labels, pm, device, int(n), seed=seed, iters=iters, detail=edge,
-                                                 pen_px=pen_px, hatch=hatch)
+            strokes, tpts, dens = feature_points(small, lab, groups, device, int(n), seed=seed, iters=iters,
+                                                 pen_px=pen_px, hatch=hatch, penlift=penlift, flow_field=flow_field, eyes=eyes)
         else:
             pts = stipple(dens, int(n), device, iters=iters, seed=seed)
         ts = time.time() - t0
@@ -814,21 +900,28 @@ def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True
             sc = max(H, W) / 512
             tone = tpts if isinstance(tpts, list) else tone_strokes(tpts, 14 * sc)     # Flow-Striche oder Kritzel
             parts = order_strokes([smooth_path(q, 1) for q in strokes] + [smooth_path(q, 2) for q in tone], time_limit=8.0, return_parts=True)
-            if route:
-                parts = route_jumps(parts, pen_px)         # Sprünge über vorhandene Linien führen
-            path = np.vstack(parts)
+            if not len(parts):
+                raise ValueError("Keine Zeichenstriche gefunden. Bitte ein anderes Foto versuchen.")
+            if penlift:
+                paths = [p for p in parts if len(p) >= 2]
+            else:
+                if route:
+                    parts = route_jumps(parts, pen_px)
+                paths = [np.vstack(parts)]
         else:
-            path = smooth_path(tsp_path(pts), 1)
+            paths = [smooth_path(tsp_path(pts), 1)]
         if smooth:
-            path = chaikin(path, int(smooth))
+            paths = [chaikin(p, int(smooth)) for p in paths]
         tt = time.time() - t0
-        length = float(np.linalg.norm(np.diff(path, axis=0), axis=1).sum())
-        e = np.linalg.norm(np.diff(path, axis=0), axis=1)
+        if not paths:
+            raise ValueError("Keine Zeichenstriche gefunden. Bitte ein anderes Foto versuchen.")
+        e = np.concatenate([np.linalg.norm(np.diff(p, axis=0), axis=1) for p in paths])
+        length = float(e.sum())
         jumps = e[e > 6 * pen_px]
-        variants.append({"points": int(n), "polys": [np.round(path, 2).tolist()], "length_px": round(length, 1),
+        variants.append({"points": int(n), "pen_lift": penlift, "polys": [np.round(p, 2).tolist() for p in paths], "length_px": round(length, 1),
                          "jumps": int(len(jumps)), "jump_px": round(float(jumps.sum()), 1), "pen_px": round(pen_px, 3),
                          "t_stipple": round(ts, 2), "t_tsp": round(tt, 2),
-                         "preview": vision.encode_image(render_preview(path, W, H, width=pen_px), "png", max_dim=900)})
+                         "preview": vision.encode_image(render_strokes(paths, W, H, width=pen_px), "png", max_dim=900)})
     dens_img = (255 - dens * 255).astype(np.uint8)
     return {
         "variants": variants, "w": W, "h": H, "face": found, "timings": {k: round(v, 2) for k, v in t.items()},

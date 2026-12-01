@@ -76,6 +76,8 @@ Ein Porträt aus **einer einzigen Linie**, bei dem der Stift nie abhebt. Ablauf 
 
 Stil *Punkte-Labyrinth* ist das klassische Verfahren (TSP-Art: Punkte nach Helligkeit, eine Rundreise durch alle).
 
+Unter **KI → KI-Porträt → Stil** lässt sich auch **Porträt mit Stiftheben** wählen. Dabei zeichnet der Plotter Konturen und Schraffuren einzeln und hebt den Stift zwischen den Strichen. Die Auswahl gilt für Foto-Dateien, Kamera und Selfie-Modus. Der Modus verwendet die vorhandenen Porträtmodelle.
+
 **Selfie-Modus** (Knopf „🙂 Selfie-Modus“ oben oder im Reiter *KI*): eine Vollbild-Ansicht für den Messestand.
 Die Person stellt sich vor die Kamera, beim Lächeln startet ein Countdown (oder *Foto jetzt* bzw. Leertaste). Die KI berechnet 3 Varianten mit der echten Plotzeit, die Person wählt eine, und der Plotter zeichnet sie mit Live-Fortschritt. Dazu kommt optional ein Gruß wie „KI-Con 2026“ auf der Karte. Esc beendet den Modus.
 

@@ -213,12 +213,13 @@ PL.geo = (function () {
   }
 
   // Verbindet Linien, deren Enden fast zusammenfallen (spart Stift-Hebungen)
-  function joinPolys(polys, tol) {
+  function joinPolys(polys, tol, liftEnds) {
     if (!polys.length) return polys;
     const out = [polys[0].slice()];
     for (let i = 1; i < polys.length; i++) {
       const last = out[out.length - 1], e = last[last.length - 1], s = polys[i][0];
-      if (Math.hypot(e[0] - s[0], e[1] - s[1]) <= tol) {
+      const lift = liftEnds && (liftEnds.has(e) || liftEnds.has(s));
+      if (!lift && Math.hypot(e[0] - s[0], e[1] - s[1]) <= tol) {
         for (let k = 1; k < polys[i].length; k++) last.push(polys[i][k]);
       } else out.push(polys[i].slice());
     }

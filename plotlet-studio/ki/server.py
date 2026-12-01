@@ -24,7 +24,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import clipdraw
 import duet
@@ -230,7 +230,8 @@ class OneLineReq(BaseModel):
     face_weight: float = 0.97      # Detail im Gesicht bündeln, Schultern laufen aus (0 = gleichmäßig)
     style: str = "features"        # features = Gesichtszüge als Linien (neu) · classic = Punkte-Labyrinth (TSP-Art)
     pen_mm: float = 0.5            # Stiftbreite (für maßstabsgetreue Schraffur und Vorschau)
-    height_mm: float = 87.0        # Höhe, in der das Porträt geplottet wird
+    height_mm: float = 87.0        # Verfügbare Höhe des Porträtfelds
+    width_mm: Optional[float] = Field(default=None, ge=1, allow_inf_nan=False)
     smooth: int = 0                # Chaikin-Glättung (0 = eckig, 1 = weicher, mehr Befehle)
     iters: int = 30
     seed: int = 0
@@ -246,8 +247,10 @@ def one_line(req: OneLineReq):
                          gamma=float(np.clip(req.gamma, 0.5, 4)), edge=float(np.clip(req.edge, 0, 1.5)),
                          cut=float(np.clip(req.cut, 0, 0.8)), face_weight=float(np.clip(req.face_weight, 0, 1)),
                          smooth=int(np.clip(req.smooth, 0, 2)), iters=int(np.clip(req.iters, 1, 100)), seed=req.seed,
-                         style=req.style if req.style in ("features", "classic") else "features",
-                         pen_mm=float(np.clip(req.pen_mm, 0.05, 3)), height_mm=float(np.clip(req.height_mm, 10, 400)))
+                         style=req.style if req.style in ("features", "classic", "penlift") else "features",
+                         pen_mm=float(np.clip(req.pen_mm, 0.05, 3)),
+                         height_mm=req.height_mm if req.width_mm is not None else float(np.clip(req.height_mm, 10, 400)),
+                         width_mm=req.width_mm)
         r["ms"] = round((time.time() - t0) * 1000)
         return r
     except Exception as e:
