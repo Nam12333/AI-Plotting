@@ -11,8 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f3636f821185e61e0097ffddf563dcd32c185584
-          fetch-depth: 2
+          ref: 42114fe19b0a0c27e2b4a8a3c9cb14d2ad2d4911
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -81,7 +81,7 @@ jobs:
           PYTHONPATH: ki
           HF_HUB_DISABLE_XET: "1"
         run: |
-          git show HEAD^:plotlet-studio/ki/oneline.py > /tmp/previous_portrait.py
+          git show HEAD^^:plotlet-studio/ki/oneline.py > /tmp/previous_portrait.py
           python - <<'PY'
           import sys, time, statistics, cv2, torch
           from unittest.mock import patch
@@ -89,6 +89,13 @@ jobs:
           sys.path.insert(0, "/tmp")
           import previous_portrait as old
           photo = cv2.imread("docs/auswertung/testbilder/person_01.jpg")
+          import numpy as np
+          g = np.full((100, 100), 200, np.uint8)
+          assert oneline.iris_from_photo(g, [50, 50], 80, 4) is None
+          g[50:51, 35:65] = 15
+          assert oneline.iris_from_photo(g, [50, 50], 80, 4) is None
+          cv2.circle(g, (50, 50), 6, 15, -1)
+          assert oneline.iris_from_photo(g, [50, 50], 80, 4) is not None
           dev = torch.device("cpu")
           for mod in (old, oneline):
               mod.make(photo, dev, counts=[2200], style="penlift", seed=0)
