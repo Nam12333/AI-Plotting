@@ -85,7 +85,7 @@ Unter **KI → KI-Porträt → Stil** lässt sich auch **Porträt mit Stiftheben
 | `refine` | Schleife einschalten (nur `style="penlift"`) | `false` |
 | `refine_seconds` | Rechenzeit je Variante | 15 s |
 | `refine_iters` | höchstens so viele Versuche | 3000 |
-| `max_plot_min` | Plotzeit-Limit in Minuten | leer = nicht länger als der Entwurf |
+| `max_plot_min` | Plotzeit-Limit für das Porträt in Minuten (ein Gruß auf der Karte kommt dazu) | leer = nicht länger als der Entwurf |
 | `plotter` | Einstellungen der App für die Zeitschätzung (Schritte/mm, ms/Schritt, Servozeit …, `box`) | Standardwerte der App |
 
 Vergleich A (eine Linie) / B (Stiftheben) / C (B + Schleife) mit Messwerten und Bildern: [`vergleich/ERGEBNISSE.md`](vergleich/ERGEBNISSE.md), neu erzeugen mit `ki\.venv\Scripts\python vergleich\vergleich.py`. Tests: `ki\.venv\Scripts\python -m unittest discover -s ki/tests`.
