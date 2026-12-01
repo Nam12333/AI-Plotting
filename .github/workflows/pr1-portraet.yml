@@ -1,0 +1,40 @@
+name: Porträtbeispiel für PR 1
+on:
+  push:
+    branches: [codex/pr1-renderbeispiel]
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: CPU-Bibliotheken installieren
+        run: |
+          python -m pip install -q --index-url https://download.pytorch.org/whl/cpu torch==2.6.0 torchvision==0.21.0
+          python -m pip install -q 'numpy<2' 'opencv-python-headless<4.12' scipy scikit-image 'transformers==4.49.0' 'huggingface_hub<1'
+      - name: Vorschau aus dem Testgesicht erstellen
+        working-directory: plotlet-studio
+        env:
+          PYTHONPATH: ki
+          HF_HUB_DISABLE_XET: "1"
+        run: |
+          python - <<'PY'
+          import base64, cv2, torch
+          import oneline
+          photo = cv2.imread("docs/auswertung/testbilder/person_01.jpg")
+          assert photo is not None
+          r = oneline.make(photo, torch.device("cpu"), style="penlift", counts=[2200], seed=0)
+          v = r["variants"][0]
+          assert r["face"] and v["pen_lift"] and len(v["polys"]) > 1
+          print("STROKES", len(v["polys"]), "LENGTH", v["length_px"])
+          encoded = v["preview"].split(",", 1)[1]
+          for i in range(0, len(encoded), 2800):
+              print("PREVIEW_DATA", encoded[i:i+2800])
+          PY
