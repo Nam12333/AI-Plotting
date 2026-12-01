@@ -1,4 +1,4 @@
-name: Zwei weitere Porträtbeispiele für PR 1
+name: Porträtbeispiel für PR 1
 on:
   push:
     branches: [codex/pr1-renderbeispiel]
@@ -6,16 +6,12 @@ permissions:
   contents: read
 jobs:
   render:
-    strategy:
-      fail-fast: false
-      matrix:
-        bild: ["03", "09"]
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: c907a85a843e24ab4e82405081633b2893437540
+          ref: c47e18c73ec97a6b233cabcd4f5a2c3725e7a79b
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -27,21 +23,23 @@ jobs:
       - name: Vorschau aus dem Testgesicht erstellen
         working-directory: plotlet-studio
         env:
-          BILD: ${{ matrix.bild }}
           PYTHONPATH: ki
           HF_HUB_DISABLE_XET: "1"
         run: |
           python - <<'PY'
-          import os, cv2, torch
-          import oneline
-          bild = os.environ["BILD"]
-          photo = cv2.imread(f"docs/auswertung/testbilder/person_{bild}.jpg")
-          assert photo is not None
-          r = oneline.make(photo, torch.device("cpu"), style="penlift", counts=[2200], seed=0)
-          v = r["variants"][0]
-          assert r["face"] and v["pen_lift"] and len(v["polys"]) > 1
-          print("BILD", bild, "STROKES", len(v["polys"]), "LENGTH", v["length_px"])
-          encoded = v["preview"].split(",", 1)[1]
-          for i in range(0, len(encoded), 2800):
-              print("PREVIEW_DATA", encoded[i:i+2800])
+          import base64, cv2, numpy as np, torch, oneline as o
+          dev = torch.device("cpu")
+          for i in ("01","03","09"):
+              src = cv2.imread(f"docs/auswertung/testbilder/person_{i}.jpg")
+              faces = o.detect_faces(src)
+              img, _ = o.portrait_crop(src, faces=faces)
+              img = cv2.resize(img,(384,480))
+              m = o.person_mask(img,dev)
+              labels = o.face_parse(img,dev)
+              head = np.isin(labels,o.FACE_PARTS+[o.HAIR,o.HAT])
+              ha = (labels==o.HAIR)
+              line = o.lineart.line_map(img,"realistic",dev)
+              vis = np.column_stack([img,cv2.cvtColor((255*m).astype('uint8'),cv2.COLOR_GRAY2BGR),cv2.cvtColor(np.uint8(ha)*255,cv2.COLOR_GRAY2BGR),cv2.cvtColor(np.uint8((1-line)*255),cv2.COLOR_GRAY2BGR)])
+              print("DIAG",i,faces[0]['box'],o._parser.config.id2label)
+              print("PHOTO"+i,base64.b64encode(cv2.imencode(".jpg",cv2.resize(vis,(960,300)),[cv2.IMWRITE_JPEG_QUALITY,75])[1]).decode())
           PY
