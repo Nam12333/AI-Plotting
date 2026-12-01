@@ -839,7 +839,11 @@ def render_strokes(strokes, W, H, scale=2, width=2.6):
 
 def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True, gamma=2.5, edge=1.0,
          smooth=0, iters=30, seed=0, aspect=0.8, cut=0.4, face_weight=0.97, style="features",
-         pen_mm=0.5, height_mm=87.0, hatch=True, route=True, width_mm=None):
+         pen_mm=0.5, height_mm=87.0, hatch=True, route=True, width_mm=None,
+         refine=False, refine_iters=3000, refine_seconds=15.0, max_plot_min=None, plotter=None):
+    """refine (nur Stil „penlift“): Verbesserungsschleife nach dem Entwurf (siehe refine.py), begrenzt durch
+    refine_iters Versuche bzw. refine_seconds Sekunden; max_plot_min = Plotzeit-Limit in Minuten
+    (None = nicht länger als der Entwurf); plotter = Einstellungen der App für die Zeitschätzung."""
     t = {}
     t0 = time.time()
     face_box = None
@@ -886,6 +890,12 @@ def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True
         lab, groups = prepare_contours(small, labels, pm, device, edge, pen_px, penlift, eyes)
         flow_field = orientation_field(vision.to_gray(small), 3.0 * max(H, W) / 512) if hatch else None
         t["contours"] = time.perf_counter() - contour_start
+    refine_target = None
+    if refine and penlift:
+        import refine as refine_mod      # nur bei Bedarf laden: der bisherige Weg bleibt unverändert
+        t0 = time.perf_counter()
+        refine_target = refine_mod.build_target(small, lab, pen_px, eyes)
+        t["refine_target"] = time.perf_counter() - t0
     variants = []
     for n in counts:
         t0 = time.time()
@@ -899,7 +909,28 @@ def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True
         if use_features:
             sc = max(H, W) / 512
             tone = tpts if isinstance(tpts, list) else tone_strokes(tpts, 14 * sc)     # Flow-Striche oder Kritzel
-            parts = order_strokes([smooth_path(q, 1) for q in strokes] + [smooth_path(q, 2) for q in tone], time_limit=8.0, return_parts=True)
+            drawn = [smooth_path(q, 1) for q in strokes] + [smooth_path(q, 2) for q in tone]
+            refine_info = None
+            if refine_target is not None:
+                # Augen, Mund und Brauen bleiben wie im Entwurf, im Gesicht wird nur leicht verschoben (refine.classify)
+                kinds = refine_mod.classify(drawn, len(strokes), refine_target)
+                pp = refine_mod.plotplan
+                scale = pp.card_transform(W, H, pp.settings(plotter), (plotter or {}).get("box"))[0]
+                drawn, _, refine_info = refine_mod.refine(
+                    drawn, kinds, refine_target, scale, plotter=plotter,
+                    max_ms=max_plot_min * 60000 if max_plot_min else None,
+                    iters=int(refine_iters), seconds=float(refine_seconds), seed=seed, flow_field=flow_field)
+            # Reihenfolge (nach der Schleife erneut) optimieren
+            parts = order_strokes(drawn, time_limit=8.0, return_parts=True)
+            if refine_info is not None:
+                # Geschlossene Konturen beginnen danach an anderer Stelle; das ändert die Leerfahrten etwas.
+                # Passt das nicht mehr ins Plotzeit-Limit, die von der Schleife geprüfte Fassung nehmen
+                # (die App optimiert die Reihenfolge beim Plotten ohnehin selbst).
+                ms = pp.plan([p for p in parts if len(p) >= 2], W, H, plotter)["ms"]
+                if ms > refine_info["budget_ms"] + 0.5:
+                    parts = drawn
+                    ms = pp.plan(drawn, W, H, plotter)["ms"]
+                refine_info["plot_ms_after"] = round(ms)
             if not len(parts):
                 raise ValueError("Keine Zeichenstriche gefunden. Bitte ein anderes Foto versuchen.")
             if penlift:
@@ -922,6 +953,8 @@ def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True
                          "jumps": int(len(jumps)), "jump_px": round(float(jumps.sum()), 1), "pen_px": round(pen_px, 3),
                          "t_stipple": round(ts, 2), "t_tsp": round(tt, 2),
                          "preview": vision.encode_image(render_strokes(paths, W, H, width=pen_px), "png", max_dim=900)})
+        if use_features and refine_info is not None:
+            variants[-1]["refine"] = refine_info
     dens_img = (255 - dens * 255).astype(np.uint8)
     return {
         "variants": variants, "w": W, "h": H, "face": found, "timings": {k: round(v, 2) for k, v in t.items()},
