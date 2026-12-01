@@ -1,8 +1,8 @@
 """Experiment (nicht Teil der App): CLIPasso für Porträts auf dem Stiftplotter.
 
 Nachbau des Verfahrens aus Vinker et al., „CLIPasso: Semantically-Aware Object Sketching“ (SIGGRAPH 2022)
-nach dem Paper, ohne den Original-Code (Lizenz CC BY-NC-SA) und ohne diffvg: Die Bézier-Striche zeichnet
-der vorhandene PyTorch-Rasterizer aus ki/clipdraw.py (nur importiert, nicht verändert).
+nach dem Paper, ohne den Original-Code (Lizenz CC BY-NC-SA) und ohne diffvg. Das Verfahren selbst steht in
+ki/clipasso.py (auch als Porträt-Stil in der App); dieses Skript misst es wie vergleich/vergleich.py.
 
   * Striche: kubische Bézier-Kurven (4 Kontrollpunkte), Breite 1,5 px bei 224 px, schwarz auf weiß
   * Start: Punkte aus einer Salienzkarte. Abweichung vom Paper: statt der Relevanzkarte des ViT-B/32
@@ -27,99 +27,26 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
-import torch.nn.functional as F
-import torchvision.transforms as T
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "ki"))
 sys.path.insert(0, str(ROOT / "vergleich"))
+import clipasso  # noqa: E402
 import clipdraw  # noqa: E402
 import oneline  # noqa: E402
 import plotplan  # noqa: E402
 import refine  # noqa: E402
 import vergleich  # noqa: E402
 import vision  # noqa: E402
-from paths import MODELS_DIR  # noqa: E402
 
-SIZE = 224
-MEAN = torch.tensor(clipdraw.OPENAI_MEAN)[:, None, None]
-STD = torch.tensor(clipdraw.OPENAI_STD)[:, None, None]
+SIZE = clipasso.SIZE
+load_rn101 = clipasso.load_rn101
 
 
-def load_rn101(device):
-    import open_clip
-    model, _, _ = open_clip.create_model_and_transforms("RN101", pretrained="openai", device=device, cache_dir=str(MODELS_DIR))
-    model.eval()
-    for p in model.parameters():
-        p.requires_grad_(False)
-    return model.visual
-
-
-def clip_feats(v, x):
-    """x [B, 3, 224, 224] in 0..1 -> (Zwischenschichten 2 und 3, Bildmerkmal)."""
-    x = (x - MEAN.to(x.device)) / STD.to(x.device)
-    x = v.stem(x)
-    l1 = v.layer1(x)
-    l2 = v.layer2(l1)
-    l3 = v.layer3(l2)
-    return [l2, l3], v.attnpool(v.layer4(l3))
-
-
-def xdog(gray, sigma=0.8, k=1.6, gamma=0.98, eps=-0.1, phi=200):
-    g = gray.astype(np.float32) / 255
-    d = cv2.GaussianBlur(g, (0, 0), sigma) - gamma * cv2.GaussianBlur(g, (0, 0), sigma * k)
-    e = np.where(d >= eps, 1.0, 1 + np.tanh(phi * (d - eps)))
-    return 1 - np.clip(e, 0, 1)                                         # 1 = Kante
-
-
-def saliency(v, img, device):
-    """Wo das CLIP-Bildmerkmal empfindlich ist (Gradient), mal Kanten -> Wahrscheinlichkeit für Startpunkte."""
-    x = img.clone().requires_grad_(True)
-    _, fc = clip_feats(v, x)
-    fc.norm().backward()
-    g = x.grad.abs().sum(1)[0].cpu().numpy()
-    g = cv2.GaussianBlur(g, (0, 0), 4)
-    gray = (img[0].mean(0).cpu().numpy() * 255).astype(np.uint8)
-    s = g / (g.max() + 1e-9) * (0.2 + xdog(gray))
-    s[img[0].mean(0).cpu().numpy() > 0.97] = 0                        # nicht auf leeren Hintergrund
-    return s / s.sum()
-
-
-def init_strokes(sal, n, rng):
-    idx = rng.choice(sal.size, size=n, replace=False, p=sal.ravel())
-    ys, xs = np.divmod(idx, SIZE)
-    p0 = np.stack([xs, ys], 1).astype(np.float32) + 0.5
-    pts = [p0]
-    for _ in range(3):                                                   # wie im Paper: kleine Zufallsschritte
-        pts.append(pts[-1] + rng.uniform(-0.05, 0.05, (n, 2)).astype(np.float32) * SIZE)
-    return np.stack(pts, 1)                                              # [n, 4, 2]
-
-
-def clipasso(v, img, n_strokes, iters, device, seed=0, width=1.5, n_aug=4):
-    rng = np.random.default_rng(seed)
-    torch.manual_seed(seed)
-    pts = torch.tensor(init_strokes(saliency(v, img, device), n_strokes, rng), device=device, requires_grad=True)
-    renderer = clipdraw.Renderer(SIZE, device)
-    opt = torch.optim.Adam([pts], lr=1.0)
-    aug = T.Compose([T.RandomPerspective(fill=1, p=1.0, distortion_scale=0.5),
-                     T.RandomResizedCrop(SIZE, scale=(0.8, 0.8), ratio=(1.0, 1.0), antialias=True)])
-    with torch.no_grad():
-        img_conv, img_fc = clip_feats(v, img)
-    for it in range(iters):
-        sketch = renderer.render(pts, width / 2)[None, None].expand(1, 3, SIZE, SIZE)
-        both = torch.cat([sketch, img], 0)
-        batch = torch.cat([aug(both) for _ in range(n_aug)], 0)          # gleiche Verzerrung für Skizze und Foto
-        conv, fc = clip_feats(v, batch)
-        sk, ph = slice(0, None, 2), slice(1, None, 2)
-        loss = sum(F.mse_loss(c[sk], c[ph].detach()) for c in conv)
-        loss = loss + 0.1 * (1 - F.cosine_similarity(fc[sk], fc[ph].detach())).mean()
-        opt.zero_grad()
-        loss.backward()
-        opt.step()
-        with torch.no_grad():
-            pts.clamp_(0, SIZE)
-    return pts.detach()
+def run_clipasso(v, img, n_strokes, iters, device, seed=0):
+    """Wie im Paper mit 1,5 px Strichbreite bei 224 px (die App nimmt die echte Stiftbreite)."""
+    return clipasso.sketch(v, img, n_strokes, iters, device, seed=seed, width=1.5)
 
 
 def prepare(img_bgr, device, base):
@@ -167,7 +94,7 @@ def main():
         p = prepare(vergleich.load(a.bilder[0]), dev, base)
         for n in a.striche:
             t0 = time.perf_counter()
-            clipasso(v, p["img"], n, a.cpu_probe, dev)
+            run_clipasso(v, p["img"], n, a.cpu_probe, dev)
             dt = (time.perf_counter() - t0) / a.cpu_probe
             print(f"CPU, {n} Striche: {dt:.2f} s je Schritt -> {a.iter} Schritte ca. {dt * a.iter / 60:.0f} min")
         return
@@ -186,7 +113,7 @@ def main():
         variants = [("B", "Stiftheben", p["draft"], 0.0)]
         for n in a.striche:
             t0 = time.perf_counter()
-            pts = clipasso(v, p["img"], n, a.iter, dev)
+            pts = run_clipasso(v, p["img"], n, a.iter, dev)
             if dev.type == "cuda":
                 torch.cuda.synchronize()
             dt = time.perf_counter() - t0

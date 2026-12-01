@@ -397,15 +397,67 @@ def start_clipdraw(req: ClipReq):
     return {"id": t["id"]}
 
 
+# --------------------------------------------------------------------------- CLIPasso-Porträt (Hintergrund-Aufgabe)
+
+class ClipassoReq(BaseModel):
+    image: str
+    strokes: int = 64
+    iterations: int = 2000
+    pen_mm: float = 0.5
+    height_mm: float = 87.0
+    width_mm: Optional[float] = Field(default=None, ge=1, allow_inf_nan=False)
+    remove_bg: bool = True
+    seed: int = 0
+
+
+@app.post("/api/clipasso")
+def start_clipasso(req: ClipassoReq):
+    """Porträt als CLIPasso-Skizze. Fortschritt und Zwischenstände über /api/task/<id>, Ergebnis dort unter
+    "result" (gleiches Format wie /api/oneline)."""
+    global _task
+    if DEVICE.type != "cuda":
+        raise HTTPException(400, "CLIPasso braucht eine NVIDIA-Grafikkarte (auf der CPU dauert eine Skizze Stunden).")
+    with _task_lock:
+        if _task and _task["status"] == "running":
+            raise HTTPException(409, "Es läuft bereits eine Berechnung – erst abbrechen oder warten.")
+        img = vision.limit_size(vision.decode_image(req.image), 2000)
+        iters = int(np.clip(req.iterations, 50, 5000))
+        t = {"id": uuid.uuid4().hex[:10], "status": "running", "stage": "Starte …", "iter": 0, "total": iters,
+             "polys": None, "error": None, "cancel": False, "t0": time.time(), "result": None}
+        _task = t
+
+    def work():
+        try:
+            import clipasso
+            t["result"] = clipasso.make(img, DEVICE, strokes=int(np.clip(req.strokes, 4, 256)), iters=iters,
+                                        pen_mm=float(np.clip(req.pen_mm, 0.05, 3)), height_mm=req.height_mm,
+                                        width_mm=req.width_mm, remove_bg=req.remove_bg, seed=req.seed,
+                                        progress=t.update, cancelled=lambda: t["cancel"])
+            t["status"] = "cancelled" if t["cancel"] else "done"
+        except Exception as e:
+            traceback.print_exc()
+            t["error"] = str(e) or e.__class__.__name__
+            t["status"] = "error"
+        finally:
+            t["seconds"] = round(time.time() - t["t0"], 1)
+            torch.cuda.empty_cache()
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"id": t["id"]}
+
+
 @app.get("/api/task/{tid}")
 def task_status(tid: str, since: int = -1):
     t = _task
     if not t or t["id"] != tid:
         raise HTTPException(404, "Aufgabe nicht gefunden")
-    out = {k: t.get(k) for k in ("id", "status", "stage", "iter", "total", "score", "loss", "size", "error", "seconds")}
+    out = {k: t.get(k) for k in ("id", "status", "stage", "iter", "total", "score", "loss", "size", "error", "seconds",
+                                 "w", "h", "metrics")}
     out["elapsed"] = round(time.time() - t["t0"], 1)
     if t.get("iter", 0) != since or t["status"] != "running":
         out["polys"] = t.get("polys")
+    if t["status"] != "running" and t.get("result"):
+        out["result"] = t["result"]
     return out
 
 
