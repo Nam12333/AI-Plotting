@@ -440,7 +440,7 @@ def prepare_contours(small, labels, person, device, detail, pen_px, penlift, eye
 
 
 def feature_points(small, lab, groups, device, n, seed=0, gamma=2.0, cut=0.35,
-                   contour_share=0.55, iters=30, hatch=True, pen_px=None, penlift=False, flow_field=None):
+                   contour_share=0.55, iters=30, hatch=True, pen_px=None, penlift=False, flow_field=None, eyes=None):
     """Verteilt das jeweilige Punktebudget auf Konturen und Schraffur."""
     H, W = lab.shape
     sc = max(H, W) / 512
@@ -483,7 +483,7 @@ def feature_points(small, lab, groups, device, n, seed=0, gamma=2.0, cut=0.35,
         d_min = 1.6 * pen * math.sqrt(2200 / max(n, 200))   # mehr Punkte = dichtere Schraffur
         d_min = max(d_min, 1.25 * pen)
         flows = flow_strokes(flow_field, fd, d_min, d_min * 5, sc, seed=seed)
-        return strokes + pupil_strokes(vision.to_gray(small), lab, sc, pen), flows, fd
+        return strokes + pupil_strokes(vision.to_gray(small), lab, sc, pen, eyes), flows, fd
     dark = np.clip((1 - g - cut) / (1 - cut), 0, 1) ** gamma
     dens = dark * TONE[lab]
     dens = dens * (1 - 0.85 * near)
@@ -757,7 +757,34 @@ def flow_strokes(field, dens: np.ndarray, d_min: float, d_max: float, sc: float,
     return strokes
 
 
-def pupil_strokes(gray: np.ndarray, labels: np.ndarray, sc: float, pen: float = 1.0):
+def iris_from_photo(gray, center, span, pen):
+    """Sucht an einem YuNet-Augenpunkt einen kompakten dunklen Kern hinter dem Brillenglas."""
+    x, y = center
+    half_w, half_h = 0.19 * span, 0.115 * span
+    x0, y0 = max(0, int(x - half_w)), max(0, int(y - half_h))
+    patch = gray[y0:int(y + half_h) + 1, x0:int(x + half_w) + 1]
+    if min(patch.shape) < 5 or span < 5 * pen:
+        return None
+    low, high = np.percentile(patch, [10, 80])
+    if high - low < 25:
+        return None
+    mask = (patch < low + 0.29 * (high - low)).astype(np.uint8)
+    # Dünne Lider bzw. Brillenränder haben nur wenig zusammenhängende dunkle Fläche.
+    mask[[0, -1], :] = 0
+    mask[:, [0, -1]] = 0
+    radius = cv2.distanceTransform(mask, cv2.DIST_L2, 5)
+    yy, xx = np.ogrid[:patch.shape[0], :patch.shape[1]]
+    distance = ((xx + x0 - x) / half_w) ** 2 + ((yy + y0 - y) / half_h) ** 2
+    iy, ix = np.unravel_index(np.argmax(radius * np.exp(-2 * distance)), radius.shape)
+    core = float(radius[iy, ix])
+    if core < max(0.55 * pen, 0.026 * span) or distance[iy, ix] > 0.7:
+        return None
+    # Kurzer Strich mit runden Kappen: ein dunkles Zentrum in tatsächlicher Stiftbreite.
+    dx = max(0.15 * pen, min(core, 0.065 * span) - pen / 2)
+    return np.array([[x0 + ix - dx, y0 + iy], [x0 + ix + dx, y0 + iy]])
+
+
+def pupil_strokes(gray: np.ndarray, labels: np.ndarray, sc: float, pen: float = 1.0, eyes=None):
     """Pupille/Iris in jedem Auge als kleine Spirale – macht den Blick lebendig."""
     out = []
     g = cv2.GaussianBlur(gray, (0, 0), 1.5 * sc)
@@ -776,6 +803,14 @@ def pupil_strokes(gray: np.ndarray, labels: np.ndarray, sc: float, pen: float = 
             t = np.linspace(0, turns * 2 * np.pi, 30)
             rr = r * (1 - t / t[-1] * 0.8)
             out.append(np.stack([cx + rr * np.cos(t), cy + rr * np.sin(t)], 1))
+    if eyes is not None:
+        span = np.linalg.norm(eyes[0] - eyes[1])
+        for eye in eyes:
+            if any(np.linalg.norm(p.mean(axis=0) - eye) < 0.22 * span for p in out):
+                continue
+            pupil = iris_from_photo(gray, eye, span, pen)
+            if pupil is not None:
+                out.append(pupil)
     return out
 
 
@@ -856,7 +891,7 @@ def make(img: np.ndarray, device, counts=(1500,), face_crop=True, remove_bg=True
         t0 = time.time()
         if use_features:
             strokes, tpts, dens = feature_points(small, lab, groups, device, int(n), seed=seed, iters=iters,
-                                                 pen_px=pen_px, hatch=hatch, penlift=penlift, flow_field=flow_field)
+                                                 pen_px=pen_px, hatch=hatch, penlift=penlift, flow_field=flow_field, eyes=eyes)
         else:
             pts = stipple(dens, int(n), device, iters=iters, seed=seed)
         ts = time.time() - t0
