@@ -31,6 +31,12 @@ tragen dazu bei? Gemessen wird mit einem unabhängigen Gesichtserkennungsnetz (S
 Landmarken-Fehler und CLIP-Ähnlichkeit, auf 48 KI-generierten Testgesichtern mit vorab festgelegten Hypothesen
 ([Studienplan](plotlet-studio/studie/README.md)).
 
+**Ergebnis** ([alle Zahlen](plotlet-studio/studie/ERGEBNISSE.md), 696 Zeichnungen): Das Porträt mit Stiftheben ordnet
+SFace in 52 % der Fälle der richtigen von 48 Personen zu (Zufall 2 %). Mit der CLIPasso-Verfeinerung aus dem Entwurf
+steigt das auf 71 %, die Ähnlichkeit um +0,061 (95-%-KI 0,042 bis 0,080, besser bei 38 von 48 Gesichtern), bei rund
+1 Minute Rechenzeit auf der GPU. Die lokale Suche hält die Ähnlichkeit und spart Plotzeit. Eine frei erzeugte
+CLIPasso-Skizze gefällt dem Netz CLIP, ist für SFace aber schlechter erkennbar.
+
 ## Voraussetzungen
 
 | Was | Wofür |
