@@ -71,4 +71,15 @@ Rohdaten: `ergebnisse/roh.csv` (eine Zeile je Zeichnung), Merkmalsvektoren in `e
 Polylinien in `ergebnisse/zeichnungen/` (für spätere Nutzerstudien).
 
 ## 8. Abweichungen vom Plan
-_(bisher keine)_
+Alle Punkte betreffen die technische Umsetzung; Hypothesen, Verfahren, Messgrößen und Tests blieben unverändert.
+
+- **13.12.2026, vor dem Hauptlauf (Probelauf):** CLIP-Messgröße mit `ViT-L-14-quickgelu` statt `ViT-L-14` geladen. Nur
+  diese Variante passt zu den OpenAI-Gewichten; die andere hätte falsche Werte geliefert. Gestörte Eingangsbilder werden in
+  ihrem eigenen Bildausschnitt gemessen, weil der Ausschnitt durch die Störung um 1 px abweichen kann. Die Probe-Ergebnisse
+  wurden gelöscht, der Hauptlauf begann neu.
+- **13.12.2026, Benchmark:** Der erste Versuch brach bei der CPU-Messung ab, weil die einmal geladenen Modelle auf der
+  Grafikkarte blieben. Die CPU-Reserve wird deshalb in einem eigenen Prozess ohne sichtbare Grafikkarte gemessen
+  (`--cpu-teil`, intern). Gemessen wurde auf dem Auswerte-PC, nicht auf dem Laptop am Stand; dort ist die CPU langsamer.
+- **13.12.2026, Auswertung:** In der Untergruppen-Tabelle steht jetzt, welche Gruppen getestet wurden. Bei „Herkunft“
+  erreichen nur zwei Gruppen n ≥ 6 („afrikanisch“, „ohne Angabe“); gemäß Abschnitt 6 wird nur zwischen diesen getestet,
+  alle anderen sind beschreibend. Zahlen in den Tabellen mit Dezimalkomma.

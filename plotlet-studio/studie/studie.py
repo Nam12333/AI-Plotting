@@ -13,6 +13,8 @@ import csv
 import ctypes
 import gzip
 import json
+import os
+import subprocess
 import sys
 import time
 import traceback
@@ -309,14 +311,15 @@ def benchmark(dev):
              ("C", lambda im, d: oneline.make(im, d, style="penlift", refine=True, refine_iters=3000, refine_seconds=1e9, **kw)),
              ("D", lambda im, d: clipasso.make(im, d, start="draft", seed=0, iters=2000, **CARD)),
              ("E", lambda im, d: clipasso.make(im, d, seed=0, iters=2000, **CARD))]
-    cpu = torch.device("cpu")
+    if dev.type == "cpu":                                                 # eigener Prozess, siehe main()
+        cases = [("B (CPU)", lambda im, d: oneline.make(im, d, style="penlift", **kw))]
     for idx in range(5):
         img = cv2.imread(str(IMG / f"person_{idx:02d}.jpg"))
         if idx == 0:                                                  # Modelle laden, nicht mitmessen
-            for _, fn in cases[:2]:
-                fn(img, dev)
-            oneline.make(img, cpu, style="penlift", **kw)
-        for name, fn in cases + [("B (CPU)", lambda im, d: oneline.make(im, cpu, style="penlift", **kw))]:
+            cases[0][1](img, dev)
+            if len(cases) > 1:
+                cases[1][1](img, dev)
+        for name, fn in cases:
             if dev.type == "cuda":
                 torch.cuda.synchronize()
             t = time.perf_counter()
@@ -325,6 +328,14 @@ def benchmark(dev):
                 torch.cuda.synchronize()
             rows.append({"idx": idx, "variante": name, "sekunden": round(time.perf_counter() - t, 2)})
             print(rows[-1], flush=True)
+    if dev.type == "cpu":
+        return rows
+    # Die Modelle bleiben nach dem ersten Laden auf ihrem Gerät. Die CPU-Reserve wird deshalb in einem
+    # eigenen Prozess ohne sichtbare Grafikkarte gemessen.
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
+    subprocess.run([sys.executable, "-u", __file__, "--benchmark", "--cpu-teil"], env=env, check=True)
+    with open(OUT / "rechenzeit_cpu.csv", encoding="utf-8") as f:
+        rows += [dict(r, idx=int(r["idx"]), sekunden=float(r["sekunden"])) for r in csv.DictReader(f)]
     with open(OUT / "rechenzeit.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, ["idx", "variante", "sekunden"])
         w.writeheader()
@@ -336,6 +347,7 @@ def main():
     ap.add_argument("--vram-gb", type=float, default=5.0, help="höchstens so viel Grafikspeicher belegen")
     ap.add_argument("--nur", type=int, nargs="*", help="nur diese Gesichter (Index 0–47)")
     ap.add_argument("--benchmark", action="store_true")
+    ap.add_argument("--cpu-teil", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--wiederholen", action="store_true", help="Zeilen mit Fehlern neu rechnen")
     ap.add_argument("--normale-prioritaet", action="store_true")
     a = ap.parse_args()
@@ -347,6 +359,13 @@ def main():
         total = torch.cuda.get_device_properties(0).total_memory / 2 ** 30
         torch.cuda.set_per_process_memory_fraction(min(1.0, a.vram_gb / total))
     OUT.mkdir(parents=True, exist_ok=True)
+    if a.benchmark and a.cpu_teil:
+        rows = benchmark(torch.device("cpu"))
+        with open(OUT / "rechenzeit_cpu.csv", "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, ["idx", "variante", "sekunden"])
+            w.writeheader()
+            w.writerows(rows)
+        return
     if a.benchmark:
         benchmark(dev)
         return

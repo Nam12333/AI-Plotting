@@ -69,6 +69,11 @@ def attributes():
 
 # --------------------------------------------------------------------------- Statistik
 
+def de(x, f):
+    """Zahl mit deutschem Dezimalkomma."""
+    return format(x, f).replace(".", ",")
+
+
 def boot_ci(x, fn=np.mean):
     x = np.asarray(x, float)
     if len(x) < 2:
@@ -241,7 +246,7 @@ def main():
                  f"{f3(np.mean(list(c.values())) if c else float('nan'))} ({f3(ca)}–{f3(cb)}) | "
                  f"{pct(np.mean(list(yn.values())) if yn else float('nan'))} | "
                  f"{f3(np.median(list(nme.values())) if nme else float('nan'))} | "
-                 f"{np.mean(list(pt.values())):.1f} | {np.mean(list(hb.values())):.0f} | "
+                 f"{de(np.mean(list(pt.values())), '.1f')} | {de(np.mean(list(hb.values())), '.0f')} | "
                  f"{f3(np.mean(list(ov.values())) if ov else float('nan'))} |")
         dots.append((f"{k} {name}", list(s.values())))
     if dots:
@@ -261,7 +266,7 @@ def main():
                 continue
             r = np.array(list(ranks.values()))
             a, b = boot_ci((r == 1).astype(float))
-            L.append(f"| {k} {name} | {lab} | {pct((r == 1).mean())} ({pct(a)}–{pct(b)}) | {pct((r <= 3).mean())} | {np.median(r):.0f} von {n_photos} |")
+            L.append(f"| {k} {name} | {lab} | {pct((r == 1).mean())} ({pct(a)}–{pct(b)}) | {pct((r <= 3).mean())} | {de(np.median(r), '.0f')} von {n_photos} |")
     L += ["", f"Zufall: Top-1 = 1/{n_photos}.", ""]
 
     # ---- 3 Hypothesentests gegen B
@@ -287,14 +292,14 @@ def main():
             else:
                 verdict = "bestätigt" if pa < 0.05 and t["diff"] < 0 else "nicht bestätigt"
             L.append(f"| {hyp} | {k} − B | {t['n']} | {f3(t['diff'])} ({f3(t['lo'])} bis {f3(t['hi'])}) | {t['better']}/{t['n']} | "
-                     f"{t['dz']:.2f} | {t['p']:.2g} | {pa:.2g} | {verdict} |")
+                     f"{de(t['dz'], '.2f')} | {de(t['p'], '.2g')} | {de(pa, '.2g')} | {verdict} |")
         L.append("")
         # H2 Nebenbedingungen: Überlappung und Plotzeit
         for field, lab in (("ueberlappung", "Überlappung"), ("plotzeit_min", "Plotzeit")):
             t = paired(value(rows, "B", "2200", "0", field=field), value(rows, "C", "2200", "0", field=field))
             if t:
                 L.append(f"- H2 Nebenbedingung {lab}: C − B = {f3(t['diff'])} ({f3(t['lo'])} bis {f3(t['hi'])}), "
-                         f"p = {t['p']:.2g}, kleiner bei {t['n'] - t['better']}/{t['n']}.")
+                         f"p = {de(t['p'], '.2g')}, kleiner bei {t['n'] - t['better']}/{t['n']}.")
         L.append("")
 
     # ---- 4 Punkte-Budget (H5) und Pareto
@@ -304,10 +309,10 @@ def main():
         for n, s in bud.items():
             pt = value(rows, "B", n, "0", field="plotzeit_min")
             a, b = boot_ci(list(s.values()))
-            L.append(f"| {n} Punkte | {f3(np.mean(list(s.values())))} ({f3(a)}–{f3(b)}) | {np.mean(list(pt.values())):.1f} |")
+            L.append(f"| {n} Punkte | {f3(np.mean(list(s.values())))} ({f3(a)}–{f3(b)}) | {de(np.mean(list(pt.values())), '.1f')} |")
         t = paired(bud["1200"], bud["3500"])
         if t:
-            L += ["", f"3500 − 1200 Punkte: SFace {f3(t['diff'])} ({f3(t['lo'])} bis {f3(t['hi'])}), p = {t['p']:.2g}.", ""]
+            L += ["", f"3500 − 1200 Punkte: SFace {f3(t['diff'])} ({f3(t['lo'])} bis {f3(t['hi'])}), p = {de(t['p'], '.2g')}.", ""]
         pts = []
         cols = {"A": "#9aa3b4", "B1200": "#8ea6e6", "B2200": "#2452c9", "B3500": "#14223d", "C": "#4f86f7", "D": "#b4532a", "E": "#e0a07f"}
         cand = [("A", "A", "2200", "0"), ("B1200", "B", "1200", "0"), ("B2200", "B", "2200", "0"), ("B3500", "B", "3500", "0"),
@@ -345,12 +350,17 @@ def main():
             groups = defaultdict(list)
             for i, v in s.items():
                 groups[attrs[i][attr]].append(v)
-            usable = [g for g in groups.values() if len(g) >= 6]
+            names = sorted(g for g, v in groups.items() if len(v) >= 6)
+            usable = [groups[g] for g in names]
             test = ""
             if len(usable) == 2:
-                test = f"Mann-Whitney p = {stats.mannwhitneyu(*usable).pvalue:.2g}"
+                test = f"Mann-Whitney p = {de(stats.mannwhitneyu(*usable).pvalue, '.2g')}"
             elif len(usable) > 2:
-                test = f"Kruskal-Wallis p = {stats.kruskal(*usable).pvalue:.2g}"
+                test = f"Kruskal-Wallis p = {de(stats.kruskal(*usable).pvalue, '.2g')}"
+            else:
+                test = "kein Test (höchstens eine Gruppe mit n ≥ 6)"
+            if 2 <= len(usable) < len(groups):
+                test += " – nur Gruppen mit n ≥ 6: " + ", ".join(names)
             forest.append((attr, float("nan"), float("nan"), float("nan"), True))
             for g, vals in sorted(groups.items()):
                 a, b = boot_ci(vals) if len(vals) >= 3 else (float("nan"),) * 2
@@ -372,7 +382,7 @@ def main():
         t = paired(B, s)
         a, b = boot_ci(list(s.values()))
         L.append(f"| {lab} | {len(s)} | {nf} | {f3(np.mean(list(s.values())))} ({f3(a)}–{f3(b)}) | "
-                 + (f"{f3(t['diff'])} ({f3(t['lo'])} bis {f3(t['hi'])}) | {t['p']:.2g} |" if t else "– | – |"))
+                 + (f"{f3(t['diff'])} ({f3(t['lo'])} bis {f3(t['hi'])}) | {de(t['p'], '.2g')} |" if t else "– | – |"))
         forest.append((lab, float(np.mean(list(s.values()))), a, b, False))
     if B:
         a, b = boot_ci(list(B.values()))
@@ -390,7 +400,7 @@ def main():
         for r in t:
             per[r["variante"]].append(float(r["sekunden"]))
         for k, v in per.items():
-            L.append(f"| {k} | {np.median(v):.1f} | {min(v):.1f}–{max(v):.1f} |")
+            L.append(f"| {k} | {de(np.median(v), '.1f')} | {de(min(v), '.1f')}–{de(max(v), '.1f')} |")
         L.append("")
     else:
         L += ["## 8 Rechenzeit", "", "Noch nicht gemessen (`studie.py --benchmark` ohne andere Last ausführen).", ""]
