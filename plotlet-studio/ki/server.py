@@ -22,7 +22,7 @@ import torch
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -45,10 +45,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 
 @app.middleware("http")
-async def hide_ki_folder(request: Request, call_next):
-    # Der KI-Ordner (venv, Modelle, Quelltext) wird nicht als Webseite ausgeliefert
-    if request.url.path.startswith("/ki/"):
-        return JSONResponse({"detail": "Not Found"}, status_code=404)
+async def protect_api(request: Request, call_next):
     # Zugangsschlüssel für /api (nur wenn der Server von außen erreichbar ist, siehe --host)
     if TOKEN and request.url.path.startswith("/api/") and request.method != "OPTIONS" and not _is_local(request):
         sent = request.headers.get("x-plotlet-token", "")
@@ -408,6 +405,8 @@ class ClipassoReq(BaseModel):
     width_mm: Optional[float] = Field(default=None, ge=1, allow_inf_nan=False)
     remove_bg: bool = True
     seed: int = 0
+    start: str = "saliency"        # saliency = freie Skizze · draft = Porträt mit Stiftheben verfeinern
+    paper: bool = False            # True = Grundverfahren aus dem Paper ohne Verbesserungen (Vergleich)
 
 
 @app.post("/api/clipasso")
@@ -432,7 +431,8 @@ def start_clipasso(req: ClipassoReq):
             t["result"] = clipasso.make(img, DEVICE, strokes=int(np.clip(req.strokes, 4, 256)), iters=iters,
                                         pen_mm=float(np.clip(req.pen_mm, 0.05, 3)), height_mm=req.height_mm,
                                         width_mm=req.width_mm, remove_bg=req.remove_bg, seed=req.seed,
-                                        progress=t.update, cancelled=lambda: t["cancel"])
+                                        start=req.start if req.start in ("saliency", "draft") else "saliency",
+                                        paper=bool(req.paper), progress=t.update, cancelled=lambda: t["cancel"])
             t["status"] = "cancelled" if t["cancel"] else "done"
         except Exception as e:
             traceback.print_exc()
@@ -506,7 +506,20 @@ def check(req: CheckReq):
 
 # --------------------------------------------------------------------------- Web-App
 
-app.mount("/", StaticFiles(directory=str(APP_DIR), html=True), name="app")
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/index.html", methods=["GET", "HEAD"], include_in_schema=False)
+def app_index():
+    return FileResponse(APP_DIR / "index.html")
+
+
+@app.api_route("/beamer.html", methods=["GET", "HEAD"], include_in_schema=False)
+def beamer():
+    return FileResponse(APP_DIR / "beamer.html")
+
+
+# Nur öffentliche Verzeichnisse freigeben. Neben der Web-App liegen lokale Betriebsdaten.
+for public_dir in ("css", "js", "docs"):
+    app.mount(f"/{public_dir}", StaticFiles(directory=APP_DIR / public_dir, html=True), name=public_dir)
 
 
 def main():

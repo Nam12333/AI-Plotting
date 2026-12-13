@@ -91,7 +91,7 @@ Unter **KI → KI-Porträt → Stil** lässt sich auch **Porträt mit Stiftheben
 Vergleich A (eine Linie) / B (Stiftheben) / C (B + Schleife) mit Messwerten und Bildern: [`vergleich/ERGEBNISSE.md`](vergleich/ERGEBNISSE.md), neu erzeugen mit `ki\.venv\Scripts\python vergleich\vergleich.py`. Tests: `ki\.venv\Scripts\python -m unittest discover -s ki/tests`. Ein separates Experiment mit CLIPasso (nur zum Vergleich, nicht Teil der App): [`experimente/CLIPASSO.md`](experimente/CLIPASSO.md).
 
 **Selfie-Modus** (Knopf „🙂 Selfie-Modus“ oben oder im Reiter *KI*): eine Vollbild-Ansicht für den Messestand.
-Die Person stellt sich vor die Kamera, beim Lächeln startet ein Countdown (oder *Foto jetzt* bzw. Leertaste). Die KI berechnet 3 Varianten mit der echten Plotzeit, die Person wählt eine, und der Plotter zeichnet sie mit Live-Fortschritt. Dazu kommt optional ein Gruß wie „KI-Con 2026“ auf der Karte. Esc beendet den Modus.
+Die Person stellt sich vor die Kamera, beim Lächeln startet ein Countdown (oder *Foto jetzt* bzw. Leertaste). Die KI berechnet 3 Varianten mit der echten Plotzeit, die Person wählt eine, und der Plotter zeichnet sie mit Live-Fortschritt. Dazu kommt optional ein Gruß wie „KI-CON 2027“ auf der Karte. Esc beendet den Modus.
 
 ### Messe-Betrieb: KI zu Hause, Laptop am Stand, Upload-Website in der Cloud
 

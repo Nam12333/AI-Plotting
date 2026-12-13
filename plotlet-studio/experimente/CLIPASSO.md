@@ -1,15 +1,26 @@
 # Experiment: CLIPasso (nachgebaut, ohne diffvg)
 
-2000 Schritte je Skizze, Striche: 32, 64. Gleiche Bilder, Karte, Stift und Vorlage wie in `vergleich/ERGEBNISSE.md`; B = Entwurf mit Stiftheben (Rechenzeit dort, hier nicht gemessen).
+Höchstens 2000 Schritte je Skizze. Gleiche Bilder, Karte, Stift und Vorlage wie in `vergleich/ERGEBNISSE.md`. B = Porträt mit Stiftheben (Rechenzeit siehe dort). Rechenzeit einschließlich Zuschnitt, Freistellen und (bei „Aus Entwurf“) dem Entwurf selbst.
 
-| Variante | Strecke (m) | Leerfahrt (m) | Hebungen | Plotzeit (min) | Rechenzeit NVIDIA GeForce RTX 4070 Ti (s) | Fehler gesamt | Fehler Augen/Mund | davon Überlappung | SFace-Ähnlichkeit |
-|---|---|---|---|---|---|---|---|---|---|
-| B | 1.21 | 0.37 | 98 | 4.0 | – | 0.0376 | 0.0643 | 0.0105 | 0.259 |
-| CLIPasso 32 | 0.75 | 0.24 | 32 | 2.3 | 152.8 | 0.1348 | 0.1361 | 0.0049 | 0.137 |
-| CLIPasso 64 | 1.43 | 0.30 | 64 | 4.1 | 200.0 | 0.1841 | 0.0873 | 0.0201 | 0.192 |
+## Mittelwerte
 
-Bilder: `clipasso_<bild>.png` (Vorlage | B | CLIPasso). Rohdaten: `clipasso_messwerte.csv`.
+| Variante | Strecke (m) | Leerfahrt (m) | Hebungen | Plotzeit (min) | Rechenzeit NVIDIA GeForce RTX 4070 Ti (s) | Schritte | Fehler gesamt | Fehler Augen/Mund | davon Überlappung | SFace-Ähnlichkeit |
+|---|---|---|---|---|---|---|---|---|---|---|
+| B | 1.21 | 0.37 | 98 | 4.0 | – | – | 0.0376 | 0.0643 | 0.0105 | 0.259 |
+| Paper | 1.43 | 0.30 | 64 | 4.1 | 223.1 | 2000 | 0.1594 | 0.0704 | 0.0182 | 0.154 |
+| Schnell | 0.81 | 0.31 | 64 | 2.8 | 178.7 | 729 | 0.1042 | 0.0903 | 0.0058 | 0.153 |
+| Aus Entwurf | 1.61 | 0.37 | 98 | 4.9 | 170.7 | 925 | 0.0728 | 0.0870 | 0.0193 | 0.337 |
 
-**Auf der CPU** (gemessen mit `--cpu-probe 10`): 3,5 s je Schritt bei 32 Strichen, 4,3 s bei 64 Strichen, also etwa 2 bis 2,5 Stunden je Skizze mit 2000 Schritten.
+## SFace je Bild
 
-**Einschätzung:** Die Skizzen haben Gestik und wirken locker, mit 64 Strichen sind Brille und Bart oft gut getroffen. Fürs Plotten und die Wiedererkennbarkeit sind sie aber schwächer als B. Die SFace-Ähnlichkeit liegt im Mittel bei 0,19 statt 0,26, ist nur bei 2 von 7 Bildern höher und versagt bei person_09 ganz (−0,03). In dunklen Bereichen (Bart, Schultern) entstehen Strichknäuel, die mit echtem Stift zu Flecken verlaufen; die Überlappung ist bei 64 Strichen doppelt so hoch wie bei B. Haare werden oft nur umrissen. Dazu kommen 2,5 bis 3,3 Minuten Rechenzeit auf einer starken Grafikkarte. Der hohe „Fehler gesamt“ kommt vor allem daher, dass CLIPasso den Fototon nicht nachbildet; das ist bei diesem Stil kein Mangel an sich. Das Original steht unter CC BY-NC-SA 4.0 (nur nichtkommerziell); dieser Nachbau übernimmt keinen Code daraus.
+| Bild | B | Paper | Schnell | Aus Entwurf |
+|---|---|---|---|---|
+| person_01 | 0.352 | 0.305 | 0.200 | 0.366 |
+| person_03 | 0.227 | 0.084 | 0.206 | 0.314 |
+| person_05 | 0.184 | 0.175 | 0.173 | 0.314 |
+| person_09 | 0.193 | 0.044 | 0.021 | 0.321 |
+| person_12 | 0.267 | 0.136 | 0.194 | 0.245 |
+| person_20 | 0.246 | 0.181 | 0.103 | 0.362 |
+| astronaut | 0.347 | 0.150 | 0.172 | 0.438 |
+
+Bilder: `clipasso_<bild>.png` (Vorlage | B | Paper | Schnell | Aus Entwurf). Rohdaten: `clipasso_messwerte.csv`.

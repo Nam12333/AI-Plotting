@@ -9,7 +9,7 @@
   /* ================================================================ Gemeinsam: Porträt berechnen */
 
   function updatePortraitControls() {
-    const style = $('olStyle').value, lift = style === 'penlift', sketch = style === 'clipasso';
+    const style = $('olStyle').value, lift = style === 'penlift', sketch = style.startsWith('clipasso');
     $('olCut').disabled = lift || sketch;
     $('olFace').disabled = lift || sketch;
     // Die CLIPasso-Skizze hat feste Einstellungen (64 Striche, eine Variante)
@@ -23,7 +23,8 @@
 
   // „64 Striche“ bei der Skizze, sonst „2.200 Punkte“
   const amount = v => v.strokes ? `${v.strokes} Striche` : `${v.points.toLocaleString('de')} Punkte`;
-  const styleName = v => v.style === 'clipasso' ? 'CLIPasso-Skizze' : v.pen_lift ? 'Porträt mit Stiftheben' : 'Eine-Linie-Porträt';
+  const styleName = v => v.style === 'clipasso' ? (v.start === 'draft' ? 'Porträt + CLIPasso' : 'CLIPasso-Skizze')
+    : v.pen_lift ? 'Porträt mit Stiftheben' : 'Eine-Linie-Porträt';
 
   function params() {
     const box = layout().portrait;
@@ -92,7 +93,7 @@
   // onProgress(status) erhält bei der CLIPasso-Skizze etwa sekündlich den Zwischenstand (stage, iter, total, polys, w, h)
   async function compute(dataURL, onProgress) {
     const options = params();
-    if (options.style === 'clipasso') return computeSketch(dataURL, options, onProgress);
+    if (options.style.startsWith('clipasso')) return computeSketch(dataURL, options, onProgress);
     const res = await ki.api('/api/oneline', Object.assign({ image: dataURL }, options));
     if (options.style === 'penlift' && !res.variants.every(v => v.pen_lift)) {
       throw new Error('Bitte den KI-Server auf die Version mit Stiftheben aktualisieren.');
@@ -100,10 +101,11 @@
     return res;
   }
 
-  // CLIPasso läuft als Hintergrund-Aufgabe auf dem Server (etwa 3 min auf der Grafikkarte)
+  // CLIPasso läuft als Hintergrund-Aufgabe auf dem Server (etwa 1 min auf der Grafikkarte)
   async function computeSketch(dataURL, o, onProgress) {
     const { id } = await ki.api('/api/clipasso', {
-      image: dataURL, pen_mm: o.pen_mm, width_mm: o.width_mm, height_mm: o.height_mm, remove_bg: o.remove_bg, seed: o.seed
+      image: dataURL, pen_mm: o.pen_mm, width_mm: o.width_mm, height_mm: o.height_mm, remove_bg: o.remove_bg, seed: o.seed,
+      start: o.style === 'clipasso_draft' ? 'draft' : 'saliency'
     });
     K.task = id;
     let iter = -1, misses = 0;

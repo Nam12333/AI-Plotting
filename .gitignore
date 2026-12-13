@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+!.env.example
+
+# Lokale Ausgaben eines fortsetzbaren Studienlaufs (CSV, Merkmale und Strichpfade).
+/plotlet-studio/studie/ergebnisse/
+/plotlet-studio/studie/lauf.log
