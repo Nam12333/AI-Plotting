@@ -19,6 +19,8 @@ Verbesserungen für Porträts auf dem Plotter (Standard):
   * Strafe für Tinte auf Tinte (Striche, die sich überlagern, verlaufen mit echtem Stift)
   * start="draft": Start aus dem Porträt mit Stiftheben statt aus Zufallspunkten. Dessen Striche werden in
     Bézier-Stücke umgewandelt und nur verfeinert; Augen, Mund und Brauen bleiben unverändert.
+
+Versuch (Standard: aus, id_w=0): Identitätsziel mit einem Gesichtserkennungsnetz (ArcFace, siehe Identity).
 """
 import threading
 import time
@@ -28,6 +30,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 import torchvision.transforms as T
+import torchvision.transforms.functional as TF
 
 import clipdraw
 import oneline
@@ -41,7 +44,14 @@ FACE_W = 1.0            # Gewicht der Gesichtsansicht (gleich viel wie das ganze
 OVERLAP_W = 2.0         # Strafe für überlagerte Tinte (Mittel über das Bild)
 PIECE = 12.0            # Länge der Bézier-Stücke beim Start aus dem Entwurf (Pixel bei 224 px)
 
+# Versuch Identitätsziel: Gesichtserkennungsnetz ViT-Ti/8 mit ArcFace-Verlust auf MS1MV3 (22 MB, Hugging Face,
+# Lizenz auf der Modellseite nicht angegeben, Trainingsdaten nur für Forschung). Bewertet wird weiter mit SFace.
+ARCFACE_REPO = "gaunernst/vit_tiny_patch8_112.arcface_ms1mv3"
+ARC_TEMPLATE = np.array([[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655],
+                         [70.7299, 92.2041]], np.float32)                 # Zielpunkte der 5 Gesichtspunkte (112 px)
+
 _rn101 = {}
+_arc = {}
 _lock = threading.Lock()
 
 
@@ -56,6 +66,64 @@ def load_rn101(device):
                 p.requires_grad_(False)
             _rn101[device.type] = model.visual
         return _rn101[device.type]
+
+
+def load_arcface(device):
+    with _lock:
+        if device.type not in _arc:
+            import timm
+            from huggingface_hub import hf_hub_download
+            from safetensors.torch import load_file
+            path = hf_hub_download(ARCFACE_REPO, "model.safetensors", cache_dir=str(MODELS_DIR))
+            net = timm.create_model("vit_tiny_patch16_224", patch_size=8, img_size=112, num_classes=512, pretrained=False)
+            net.load_state_dict(load_file(path))
+            _arc[device.type] = net.eval().requires_grad_(False).to(device)
+        return _arc[device.type]
+
+
+def arc_matrix(lm):
+    """Ähnlichkeitstransformation: 5 Gesichtspunkte (Augen, Nase, Mundwinkel) -> 112er-ArcFace-Ausschnitt."""
+    m, _ = cv2.estimateAffinePartial2D(np.asarray(lm, np.float32).reshape(5, 2), ARC_TEMPLATE, method=cv2.LMEDS)
+    return m
+
+
+def arc_embed(net, x112):
+    """x112 [B, 3, 112, 112] RGB in 0..1 -> normierte Merkmale [B, 512]."""
+    return F.normalize(net((x112 - 0.5) / 0.5), dim=1)
+
+
+class Identity:
+    """Identitätsziel 1 − Kosinus(ArcFace(Zeichnung), ArcFace(Foto)).
+
+    Beide Bilder werden über die Gesichtspunkte des Fotos gleich ausgerichtet (wie SFace bei der Bewertung). Die
+    Zeichnung wird leicht weichgezeichnet und über n_aug kleine Verschiebungen gemittelt, damit das Netz nicht auf
+    einzelne Pixel reagiert, sondern auf die Gesichtszüge."""
+
+    def __init__(self, net, lm, photo, device, blur=1.0, n_aug=2, seed=0):
+        minv = cv2.invertAffineTransform(arc_matrix(lm))
+        ys, xs = np.mgrid[0:112, 0:112].astype(np.float32)
+        src = np.stack([xs, ys, np.ones_like(xs)], -1) @ minv.T.astype(np.float32)    # 112er-Pixel -> Bildpixel
+        self.grid = torch.from_numpy((2 * src + 1) / SIZE - 1)[None].to(device)
+        self.net, self.blur, self.n_aug = net, blur, n_aug
+        self.gen = torch.Generator().manual_seed(seed)          # eigener Zufall: CLIP-Augmentierungen bleiben wie ohne Ziel
+        with torch.no_grad():
+            self.target = arc_embed(net, self.warp(photo))
+
+    def warp(self, x):
+        return F.grid_sample(x, self.grid.expand(len(x), -1, -1, -1), mode="bilinear", padding_mode="border",
+                             align_corners=False)
+
+    def __call__(self, white):
+        a = self.warp(white[None, None].expand(1, 3, SIZE, SIZE))
+        if self.blur:
+            a = TF.gaussian_blur(a, 5, self.blur)
+        views = [a]
+        for _ in range(self.n_aug):
+            r = torch.rand(4, generator=self.gen).tolist()
+            views.append(TF.affine(a, angle=8 * r[0] - 4, translate=[round(6 * r[1] - 3), round(6 * r[2] - 3)],
+                                   scale=0.95 + 0.1 * r[3], shear=[0.0], fill=[1.0]))
+        e = arc_embed(self.net, torch.cat(views, 0))
+        return 1 - (e @ self.target.T).mean()
 
 
 def clip_feats(v, x):
@@ -229,7 +297,8 @@ class FastRenderer:
 # --------------------------------------------------------------------------- Optimierung
 
 def sketch(v, img, n_strokes, iters, device, seed=0, width=1.5, n_aug=4, progress=None, cancelled=None, every=25,
-           init=None, fixed=None, face=None, face_img=None, overlap_w=0.0, patience=None, lr=1.0, fast=False):
+           init=None, fixed=None, face=None, face_img=None, overlap_w=0.0, patience=None, lr=1.0, fast=False,
+           ident=None, id_w=0.0):
     """Optimiert Striche für das Bild img [1, 3, 224, 224] (0..1, weißer Hintergrund).
 
     init: Startkurven [S, 4, 2] statt Zufallspunkten aus der Salienzkarte (dann wird n_strokes ignoriert), oder
@@ -241,7 +310,9 @@ def sketch(v, img, n_strokes, iters, device, seed=0, width=1.5, n_aug=4, progres
     Rasterizer (sonst der aus clipdraw.py wie im Grundverfahren).
     progress(it, pts, werte) alle `every` Schritte mit dem Mittel seit der letzten Meldung: form (Abweichung in den
     CLIP-Formschichten), sim (CLIP-Ähnlichkeit 0..1) und loss (die optimierte Zielgröße).
-    cancelled() bricht ab (Zwischenstand bleibt). Rückgabe: (Kurven, ausgeführte Schritte)."""
+    cancelled() bricht ab (Zwischenstand bleibt). ident: optionales Identitätsziel (Identity) auf der
+    Gesichtsansicht (ohne face auf dem ganzen Bild), mit id_w gewichtet; bei id_w=0 wird es nur mitgemessen (Wert id).
+    Rückgabe: (Kurven, ausgeführte Schritte)."""
     rng = np.random.default_rng(seed)
     torch.manual_seed(seed)
     if isinstance(init, tuple):
@@ -273,7 +344,7 @@ def sketch(v, img, n_strokes, iters, device, seed=0, width=1.5, n_aug=4, progres
     aug = T.Compose([T.RandomPerspective(fill=1, p=1.0, distortion_scale=0.5),
                      T.RandomResizedCrop(SIZE, scale=(0.8, 0.8), ratio=(1.0, 1.0), antialias=True)])
     n_face = 2 if face is not None else 0
-    acc_form = acc_sim = acc_loss = 0.0
+    acc_form = acc_sim = acc_loss = acc_id = 0.0
     n_acc, best, best_it, it = 0, float("inf"), 0, 0
     for it in range(1, iters + 1):
         if cancelled and cancelled():
@@ -282,6 +353,7 @@ def sketch(v, img, n_strokes, iters, device, seed=0, width=1.5, n_aug=4, progres
         pts = param[index]                                               # [S, 4, 2]
         white, overlap = render(pts, width / 2)
         views = [aug(torch.cat([white[None, None].expand(1, 3, SIZE, SIZE), img], 0)) for _ in range(n_aug)]
+        wf = None
         if face is not None:
             wf, _ = render(to_face(pts), width / 2 * SIZE / face[2], face_view=True)
             views += [aug(torch.cat([wf[None, None].expand(1, 3, SIZE, SIZE), face_img], 0)) for _ in range(n_face)]
@@ -298,6 +370,11 @@ def sketch(v, img, n_strokes, iters, device, seed=0, width=1.5, n_aug=4, progres
             loss = loss + FACE_W * (ff + 0.1 * (1 - sf))
         if overlap_w and overlap is not None:
             loss = loss + overlap_w * overlap.mean()
+        if ident is not None:
+            idl = ident(wf if wf is not None else white)
+            if id_w:
+                loss = loss + id_w * idl
+            acc_id = acc_id + idl.detach()
         acc_form, acc_sim, acc_loss, n_acc = acc_form + form.detach(), acc_sim + sim.detach(), acc_loss + loss.detach(), n_acc + 1
         opt.zero_grad()
         loss.backward()
@@ -305,11 +382,12 @@ def sketch(v, img, n_strokes, iters, device, seed=0, width=1.5, n_aug=4, progres
         with torch.no_grad():
             param.clamp_(0, SIZE)
         if it % every == 0 or it == iters:
-            f, si, lo = float(acc_form) / n_acc, float(acc_sim) / n_acc, float(acc_loss) / n_acc
-            acc_form = acc_sim = acc_loss = 0.0
+            f, si, lo, di = (float(acc_form) / n_acc, float(acc_sim) / n_acc, float(acc_loss) / n_acc,
+                             float(acc_id) / n_acc)
+            acc_form = acc_sim = acc_loss = acc_id = 0.0
             n_acc = 0
             if progress:
-                progress(it, param.detach()[index], {"form": f, "sim": si, "loss": lo})
+                progress(it, param.detach()[index], {"form": f, "sim": si, "loss": lo, "id": di})
             if patience:
                 if lo < best * (1 - 0.002):
                     best, best_it = lo, it
@@ -326,23 +404,26 @@ def _crop(img, aspect):
     crop, face_box = oneline.portrait_crop(img, aspect, faces)
     s = 768 / max(crop.shape[:2])
     small = cv2.resize(crop, (max(8, round(crop.shape[1] * s)), max(8, round(crop.shape[0] * s))), interpolation=cv2.INTER_AREA)
-    eyes = None
+    eyes = lm5 = None
     if faces and face_box is not None:
         off = np.asarray(face_box[:2]) - faces[0]["box"][:2]
-        eyes = (np.asarray(faces[0]["landmarks"][:2]) + off) * s
+        lm5 = (np.asarray(faces[0]["landmarks"][:5], np.float64) + off) * s
+        eyes = lm5[:2]
         face_box = [v * s for v in face_box]
-    return small, face_box, eyes
+    return small, face_box, eyes, lm5
 
 
 def make(img, device, strokes=64, iters=2000, pen_mm=0.5, height_mm=87.0, width_mm=None, remove_bg=True, seed=0,
-         aspect=0.8, progress=None, cancelled=None, start="saliency", paper=False, draft_points=2200):
+         aspect=0.8, progress=None, cancelled=None, start="saliency", paper=False, draft_points=2200, id_w=0.0,
+         id_track=False):
     """Foto -> CLIPasso-Skizze im selben Zuschnitt und Format wie oneline.make (eine Variante mit Stiftheben).
     start: "saliency" (Zufallspunkte wie im Paper) oder "draft" (Porträt mit Stiftheben verfeinern);
-    paper=True: Grundverfahren ohne Verbesserungen. progress(dict) erhält Zwischenstände im Porträt-Format."""
+    paper=True: Grundverfahren ohne Verbesserungen. progress(dict) erhält Zwischenstände im Porträt-Format.
+    id_w > 0: Versuch mit Identitätsziel (ArcFace) zusätzlich zu CLIP; id_track: Identitätsziel nur mitmessen."""
     t0 = time.perf_counter()
     report = progress or (lambda d: None)
     report({"stage": "Gesicht finden …"})
-    small, face_box, eyes = _crop(img, aspect)
+    small, face_box, eyes, lm5 = _crop(img, aspect)
     H, W = small.shape[:2]
     mm_per_pixel = height_mm / H
     if width_mm is not None:
@@ -418,10 +499,17 @@ def make(img, device, strokes=64, iters=2000, pen_mm=0.5, height_mm=87.0, width_
 
     report({"stage": "Lade CLIP RN101 …"})
     v = load_rn101(device)
+    ident = None
+    if (id_w or id_track) and lm5 is not None:
+        lm224 = (lm5 + (ox, oy)) * k
+        if face is not None:                                             # in Koordinaten der Gesichtsansicht
+            ident = Identity(load_arcface(device), (lm224 - face[:2]) * (SIZE / face[2]), face_img, device, seed=seed)
+        else:
+            ident = Identity(load_arcface(device), lm224, x, device, seed=seed)
     history = []                                                         # [Schritt, Zielgröße, Ähnlichkeit]
 
     def on_step(it, pts, mt):
-        history.append([it, round(mt["loss"], 5), round(mt["sim"], 4)])
+        history.append([it, round(mt["loss"], 5), round(mt["sim"], 4), round(mt["id"], 4)])
         report({"stage": "Skizze entsteht …", "iter": it, "total": iters, "polys": to_frame(pts), "w": W, "h": H,
                 "metrics": {"form": round(mt["form"], 5), "sim": round(mt["sim"], 4), "loss": round(mt["loss"], 5),
                             "history": history}})
@@ -430,12 +518,13 @@ def make(img, device, strokes=64, iters=2000, pen_mm=0.5, height_mm=87.0, width_
     pts, done = sketch(v, x, int(strokes), int(iters), device, seed=seed, width=pen_px * k, progress=on_step,
                        cancelled=cancelled, init=init, fixed=fixed, face=face, face_img=face_img,
                        overlap_w=0.0 if paper else OVERLAP_W, patience=None if paper else 200,
-                       lr=0.3 if start == "draft" else 1.0, fast=not paper)
+                       lr=0.3 if start == "draft" else 1.0, fast=not paper, ident=ident, id_w=float(id_w))
     polys = [p for p in to_frame(pts) if len(p) >= 2]
     secs = time.perf_counter() - t0
     variant = {"points": len(polys), "strokes": len(polys), "style": "clipasso", "start": start, "pen_lift": True, "polys": polys,
                "length_px": round(sum(vision.poly_len(p) for p in polys), 1), "jumps": 0, "jump_px": 0.0,
                "pen_px": round(pen_px, 3), "t_stipple": 0.0, "t_tsp": round(secs, 2), "steps": done,
+               "id_w": float(id_w), "history": history,
                "preview": vision.encode_image(oneline.render_strokes([np.asarray(p) for p in polys], W, H, width=pen_px),
                                               "png", max_dim=900)}
     return {"variants": [variant], "w": W, "h": H, "face": face_box is not None, "timings": {"clipasso": round(secs, 2)},

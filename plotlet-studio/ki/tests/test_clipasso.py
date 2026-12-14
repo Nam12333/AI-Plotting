@@ -81,6 +81,18 @@ class ClipassoTest(unittest.TestCase):
         finally:
             server.DEVICE = old
 
+    def test_identity_alignment_and_loss(self):
+        """Versuch Identitätsziel: Ausrichtung auf die ArcFace-Zielpunkte und Verlust 0 bei gleichem Bild."""
+        import torch
+        m = clipasso.arc_matrix(clipasso.ARC_TEMPLATE * 2)   # Punkte doppelt so groß -> Faktor 0,5, keine Verschiebung
+        np.testing.assert_allclose(m, [[0.5, 0, 0], [0, 0.5, 0]], atol=1e-4)
+        img = torch.ones(1, 3, clipasso.SIZE, clipasso.SIZE)
+        img[..., 90:130, 80:140] = 0.2                       # dunkle Fläche als "Gesicht"
+        net = lambda x: x.mean(1).flatten(1)                 # noqa: E731  Platzhalter statt ArcFace
+        ident = clipasso.Identity(net, clipasso.ARC_TEMPLATE * 2, img, torch.device("cpu"), blur=0, n_aug=0)
+        self.assertAlmostEqual(float(ident(img[0, 0])), 0.0, places=4)
+        self.assertGreater(float(ident(torch.ones(clipasso.SIZE, clipasso.SIZE) * 0.9)), 0.01)
+
 
 if __name__ == "__main__":
     unittest.main()
