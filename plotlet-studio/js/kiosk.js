@@ -281,6 +281,7 @@
             <div class="k-sub" id="kPlotInfo"></div>
             <div class="k-actions col">
               <button class="kbtn primary" id="kStart">✏️ Jetzt zeichnen</button>
+              <button class="kbtn" id="kEditor" title="Selfie-Modus verlassen; die Karte liegt im Editor, gezeichnet wird erst auf Wunsch">🖼 Im Editor ansehen</button>
               <button class="kbtn" id="kBack">← Anderes Porträt</button>
               <button class="kbtn danger" id="kStop" hidden>■ Stopp</button>
             </div>
@@ -305,6 +306,7 @@
     $('kBack').addEventListener('click', () => { if (!app.jobActive()) go('choose'); });
     $('kNext').addEventListener('click', () => go('pose'));
     $('kStart').addEventListener('click', startPlot);
+    $('kEditor').addEventListener('click', showInEditor);
     $('kStop').addEventListener('click', () => { const b = document.getElementById('btnStop'); if (b && !b.disabled) b.click(); });
     window.addEventListener('keydown', e => {
       if (el.hidden) return;
@@ -519,7 +521,16 @@
     $('kPlotTime').textContent = st ? fmtMin(st.ms) : '';
     $('kBar').style.width = '0';
     $('kPlotInfo').textContent = app.isConnected() ? 'Plotter ist verbunden. Karte eingelegt, Stift am Startpunkt?' : 'Der Plotter ist noch nicht verbunden – „Jetzt zeichnen“ verbindet ihn.';
-    $('kStart').hidden = false; $('kStart').disabled = false; $('kBack').hidden = false; $('kStop').hidden = true;
+    $('kStart').hidden = false; $('kStart').disabled = false; $('kBack').hidden = false; $('kEditor').hidden = false; $('kStop').hidden = true;
+  }
+
+  // Karte nicht zeichnen, sondern im Haupteditor ansehen und bei Bedarf bearbeiten
+  function showInEditor() {
+    if (app.jobActive()) return;
+    close();
+    app.showTab('obj');
+    app.requestDraw();
+    app.toast('Die Postkarte liegt im Editor. Zeichnen über „Start“, zurück mit „Selfie-Modus“.');
   }
 
   async function startPlot() {
@@ -531,7 +542,7 @@
         if (!app.isConnected()) { $('kPlotInfo').textContent = 'Nicht verbunden. Bitte erneut versuchen.'; return; }
       }
     } catch (e) { $('kPlotInfo').textContent = 'Verbindung fehlgeschlagen: ' + e.message; return; }
-    $('kStart').hidden = true; $('kBack').hidden = true; $('kStop').hidden = false;
+    $('kStart').hidden = true; $('kBack').hidden = true; $('kEditor').hidden = true; $('kStop').hidden = false;
     $('kPlotTitle').textContent = K.upload ? `Nr. ${K.upload.code} wird gezeichnet …` : 'Der Plotter zeichnet …';
     if (K.upload) cloudStatus(K.upload.id, 'arbeit');
     app.startPlot();
@@ -561,7 +572,7 @@
             : 'Dein Porträt ist fertig. Nimm deine Postkarte mit!';
           if (!$('kiosk').hidden) go('done');
         }
-        else { $('kPlotTitle').textContent = 'Gestoppt'; $('kPlotInfo').textContent = 'Der Plot wurde angehalten.'; $('kStart').hidden = false; $('kBack').hidden = false; $('kStop').hidden = true; }
+        else { $('kPlotTitle').textContent = 'Gestoppt'; $('kPlotInfo').textContent = 'Der Plot wurde angehalten.'; $('kStart').hidden = false; $('kBack').hidden = false; $('kEditor').hidden = false; $('kStop').hidden = true; }
       }
     }, 300);
   }
