@@ -9,25 +9,49 @@
   /* ================================================================ Gemeinsam: Porträt berechnen */
 
   function updatePortraitControls() {
-    const disabled = $('olStyle').value === 'penlift';
-    $('olCut').disabled = disabled;
-    $('olFace').disabled = disabled;
+    const style = $('olStyle').value, lift = style === 'penlift', sketch = style.startsWith('clipasso');
+    $('olCut').disabled = lift || sketch;
+    $('olFace').disabled = lift || sketch;
+    // Die CLIPasso-Skizze hat feste Einstellungen (64 Striche, eine Variante)
+    $('olEdge').disabled = sketch;
+    $('olCounts').disabled = sketch;
+    $('olSmooth').disabled = sketch;
+    // Die Verbesserungsschleife gibt es nur für das Porträt mit Stiftheben
+    $('olRefine').disabled = !lift;
+    $('olMaxMin').disabled = !lift || !$('olRefine').checked;
   }
+
+  // „64 Striche“ bei der Skizze, sonst „2.200 Punkte“
+  const amount = v => v.strokes ? `${v.strokes} Striche` : `${v.points.toLocaleString('de')} Punkte`;
+  const styleName = v => v.style === 'clipasso' ? (v.start === 'draft' ? 'Porträt + CLIPasso' : 'CLIPasso-Skizze')
+    : v.pen_lift ? 'Porträt mit Stiftheben' : 'Eine-Linie-Porträt';
 
   function params() {
     const box = layout().portrait;
     const widthMm = (box.x1 - box.x0) / S.stepsPerMm;
     const heightMm = (box.y1 - box.y0) / S.stepsPerMm;
     if (Math.min(widthMm, heightMm) < 1) throw new Error('Das Porträtfeld ist zu klein. Bitte Kartengröße und Rand prüfen.');
-    const counts = ($('olCounts').value || '').split(/[,; ]+/).map(Number).filter(n => n >= 100).slice(0, 4);
-    return {
-      counts: counts.length ? counts : [1200, 2200, 3500],
+    const parsed = ($('olCounts').value || '').split(/[,; ]+/).map(Number).filter(n => n >= 100).slice(0, 4);
+    const counts = parsed.length ? parsed : [1200, 2200, 3500];
+    const style = $('olStyle').value, maxMin = parseFloat($('olMaxMin').value);
+    const p = {
+      counts,
       cut: parseFloat($('olCut').value), face_weight: parseFloat($('olFace').value), edge: parseFloat($('olEdge').value),
-      remove_bg: $('olBg').checked, smooth: $('olSmooth').checked ? 1 : 0, face_crop: true, style: $('olStyle').value,
+      remove_bg: $('olBg').checked, smooth: $('olSmooth').checked ? 1 : 0, face_crop: true, style,
       // Stiftbreite und Plot-Höhe: Schraffur-Abstände und Vorschau stimmen dann mit dem Papier überein
       pen_mm: S.penWidth, width_mm: widthMm, height_mm: heightMm,
       seed: Math.floor(Math.random() * 1e6)
     };
+    if (style === 'penlift' && $('olRefine').checked) {
+      // Etwa 15 s Rechenzeit insgesamt, aufgeteilt auf die Varianten; Plotzeit wie in dieser App geschätzt
+      Object.assign(p, {
+        refine: true, refine_seconds: Math.max(4, 15 / counts.length), max_plot_min: maxMin > 0 ? maxMin : null,
+        plotter: Object.assign({ box }, ...['workW', 'workH', 'margin', 'stepsPerMm', 'zDelay', 'msPerStep', 'simultaneous',
+          'maxSegment', 'optimize', 'simplify', 'joinTol', 'clipToArea', 'returnHome', 'cmdOverhead', 'yScale', 'invertX', 'invertY']
+          .map(k => ({ [k]: S[k] })))
+      });
+    }
+    return p;
   }
   const greeting = () => ($('olGreeting').value || '').trim();
 
@@ -41,9 +65,9 @@
 
   function cardItems(variant, res, label) {
     const L = layout(), items = [{
-      polys: variant.polys, frame: { x: 0, y: 0, w: res.w, h: res.h }, name: label || `Porträt (${variant.points} Punkte)`,
+      polys: variant.polys, frame: { x: 0, y: 0, w: res.w, h: res.h }, name: label || `Porträt (${amount(variant)})`,
       kind: 'ki', box: L.portrait,
-      source: { penLift: !!variant.pen_lift, info: `${variant.pen_lift ? 'Porträt mit Stiftheben' : 'Eine-Linie-Porträt'} · ${variant.points} Punkte · ${Math.round(variant.length_px)} px Linie`, dataURL: res.photo, showRef: false }
+      source: { penLift: !!variant.pen_lift, info: `${styleName(variant)} · ${amount(variant)} · ${Math.round(variant.length_px)} px Linie`, dataURL: res.photo, showRef: false }
     }];
     if (L.text) {
       const tp = app.textPolys(greeting()), bb = PL.geo.bbox(tp);
@@ -66,13 +90,89 @@
     return app.setCard(items);
   }
 
-  async function compute(dataURL) {
+  // onProgress(status) erhält bei der CLIPasso-Skizze etwa sekündlich den Zwischenstand (stage, iter, total, polys, w, h)
+  async function compute(dataURL, onProgress) {
     const options = params();
+    if (options.style.startsWith('clipasso')) return computeSketch(dataURL, options, onProgress);
     const res = await ki.api('/api/oneline', Object.assign({ image: dataURL }, options));
     if (options.style === 'penlift' && !res.variants.every(v => v.pen_lift)) {
       throw new Error('Bitte den KI-Server auf die Version mit Stiftheben aktualisieren.');
     }
     return res;
+  }
+
+  // CLIPasso läuft als Hintergrund-Aufgabe auf dem Server (etwa 1 min auf der Grafikkarte)
+  async function computeSketch(dataURL, o, onProgress) {
+    const { id } = await ki.api('/api/clipasso', {
+      image: dataURL, pen_mm: o.pen_mm, width_mm: o.width_mm, height_mm: o.height_mm, remove_bg: o.remove_bg, seed: o.seed,
+      start: o.style === 'clipasso_draft' ? 'draft' : 'saliency'
+    });
+    K.task = id;
+    let iter = -1, misses = 0;
+    try {
+      for (;;) {
+        await sleep(1000);
+        let s;
+        try { s = await ki.api(`/api/task/${id}?since=${iter}`); misses = 0; }
+        catch (e) { if (++misses > 15) throw e; continue; }
+        iter = s.iter;
+        if (onProgress) onProgress(s);
+        if (s.status === 'done') return s.result;
+        if (s.status === 'cancelled') throw new Error('Abgebrochen');
+        if (s.status === 'error') throw new Error(s.error || 'Fehler');
+      }
+    } finally { if (K.task === id) K.task = null; }
+  }
+
+  // Zwischenstand der Skizze zeichnen (Polylinien im Porträt-Format w x h)
+  function drawSketch(canvas, s) {
+    if (!s.polys || !s.w) return;
+    const x = canvas.getContext('2d'), k = Math.min(canvas.width / s.w, canvas.height / s.h);
+    x.fillStyle = '#fff'; x.fillRect(0, 0, canvas.width, canvas.height);
+    x.strokeStyle = '#1d2433'; x.lineWidth = 2; x.lineCap = x.lineJoin = 'round';
+    x.beginPath();
+    for (const p of s.polys) {
+      if (p.length < 2) continue;
+      x.moveTo(p[0][0] * k, p[0][1] * k);
+      for (let i = 1; i < p.length; i++) x.lineTo(p[i][0] * k, p[i][1] * k);
+    }
+    x.stroke();
+  }
+  // Was die KI optimiert, als Verlaufskurve: Zielgröße (fällt) und CLIP-Ähnlichkeit (steigt), je auf eigener Skala
+  function drawMetric(canvas, m, c) {
+    if (!m || !m.history || m.history.length < 2) return;
+    const x = canvas.getContext('2d'), W = canvas.width, H = canvas.height, pad = 6, h = m.history;
+    const it0 = h[0][0], it1 = Math.max(h[h.length - 1][0], it0 + 1);
+    x.clearRect(0, 0, W, H);
+    x.strokeStyle = c.axis; x.lineWidth = 1; x.strokeRect(0.5, 0.5, W - 1, H - 1);
+    for (const [idx, color] of [[1, c.loss], [2, c.sim]]) {
+      const vals = h.map(r => r[idx]), lo = Math.min(...vals), span = (Math.max(...vals) - lo) || 1;
+      x.strokeStyle = color; x.lineWidth = 2; x.beginPath();
+      h.forEach((r, i) => {
+        const px = pad + (W - 2 * pad) * (r[0] - it0) / (it1 - it0), py = pad + (H - 2 * pad) * (1 - (r[idx] - lo) / span);
+        i ? x.lineTo(px, py) : x.moveTo(px, py);
+      });
+      x.stroke();
+    }
+  }
+  const metricHTML = (m, c) => !m ? '' :
+    `<span style="color:${c.loss}">●</span> Zielgröße ${m.loss.toFixed(4)} ↓ <small>(Formabweichung ${m.form.toFixed(4)})</small><br>` +
+    `<span style="color:${c.sim}">●</span> Ähnlichkeit Skizze ↔ Foto ${(m.sim * 100).toFixed(1).replace('.', ',')} % ↑`;
+  const METRIC_HINT = 'So bewertet die KI ihre Skizze: Das Bilderkennungsnetz CLIP vergleicht Skizze und Foto. ' +
+    'In jedem Schritt werden alle Striche ein wenig so verschoben, dass die Zielgröße sinkt.';
+  const KIOSK_COLORS = { loss: '#5b8cff', sim: '#3ccf7f', axis: 'rgba(255,255,255,.25)' };
+
+  // Fortschrittstext; die Restzeit kommt aus der laufenden Rate (das Laden der Modelle am Anfang zählt nicht mit)
+  function sketchProgress() {
+    let first = null;
+    return s => {
+      if (!s.total || !s.iter) return s.stage || 'Skizze wird vorbereitet …';
+      if (!first) first = { iter: s.iter, t: s.elapsed };
+      const rate = s.iter > first.iter ? (s.iter - first.iter) / Math.max(s.elapsed - first.t, 0.1) : 0;
+      const left = rate ? (s.total - s.iter) / rate : null;
+      return `${s.stage} ${Math.round(100 * s.iter / s.total)} %` +
+        (left == null ? '' : ` · noch ${left < 60 ? 'unter 1 min' : `ca. ${Math.round(left / 60)} min`}`);
+    };
   }
 
   /* ================================================================ Karte im KI-Reiter */
@@ -85,10 +185,27 @@
     try {
       if (!fromFile) await ki.startCamera();
       const img = fromFile ? await ki.pickFile() : await camera.grabFresh({ maxDim: 2000 });
-      const res = await compute(img.dataURL);
       const grid = $('olGrid');
+      let live = null;
+      const sketchText = sketchProgress();
+      const res = await compute(img.dataURL, s => {
+        // Skizze live mitzeichnen
+        if (!live) {
+          grid.innerHTML = `<canvas class="ol-live" width="320" height="400"></canvas>
+            <div class="ol-metric"><canvas class="ol-chart" width="300" height="90"></canvas><div class="ol-metric-txt"></div>
+            <div class="hint">${METRIC_HINT}</div></div>`;
+          live = grid.querySelector('.ol-live');
+        }
+        const cs = getComputedStyle(document.documentElement);
+        const colors = { loss: cs.getPropertyValue('--accent').trim() || '#5b8cff', sim: cs.getPropertyValue('--ok').trim() || '#3ccf7f',
+          axis: cs.getPropertyValue('--border').trim() || '#888' };
+        drawSketch(live, s);
+        drawMetric(grid.querySelector('.ol-chart'), s.metrics, colors);
+        grid.querySelector('.ol-metric-txt').innerHTML = metricHTML(s.metrics, colors);
+        $('olInfo').textContent = 'CLIPasso: ' + sketchText(s);
+      });
       grid.innerHTML = res.variants.map((v, i) => `<button data-i="${i}" title="Auf die Karte legen"><img src="${v.preview}" alt="Variante ${i + 1}">
-        <span>${v.points} Punkte · ${fmtMin(app.estimateCard(cardItems(v, res)))}</span></button>`).join('');
+        <span>${amount(v)} · ${fmtMin(app.estimateCard(cardItems(v, res)))}</span></button>`).join('');
       grid.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
         if (placeOnCard(res.variants[+b.dataset.i], res)) {
           grid.querySelectorAll('button').forEach(x => x.classList.toggle('picked', x === b));
@@ -96,13 +213,13 @@
         }
       }));
       $('olInfo').textContent = `${res.face ? 'Gesicht erkannt' : 'Kein Gesicht erkannt – ganzes Bild verwendet'} · ${(res.ms / 1000).toFixed(1).replace('.', ',')} s auf der GPU. Variante anklicken.`;
-    } catch (e) { app.toast('Porträt: ' + e.message, true); $('olInfo').textContent = ''; }
+    } catch (e) { app.toast('Porträt: ' + e.message, true); $('olInfo').textContent = ''; $('olGrid').innerHTML = ''; }
     finally { ki.busy(btn, false); }
   }
 
   /* ================================================================ Selfie-Modus */
 
-  const K = { step: null, faceTimer: null, ratios: [], smileHits: 0, counting: false, res: null, variant: null, plotTimer: null, upload: null };
+  const K = { step: null, faceTimer: null, ratios: [], smileHits: 0, counting: false, res: null, variant: null, plotTimer: null, upload: null, task: null };
 
   function buildKiosk() {
     const el = document.createElement('div');
@@ -139,7 +256,13 @@
             <ul class="k-pipe" id="kPipe">
               <li>Gesicht finden</li><li>Hintergrund entfernen</li><li>Konturen erkennen (KI-Linien)</li>
               <li>Schatten zeichnen</li><li>Stiftwege planen</li>
-            </ul></div>
+            </ul>
+            <div class="k-live" id="kLive" hidden>
+              <canvas class="k-sketch" id="kSketch" width="320" height="400"></canvas>
+              <div class="k-metric"><canvas id="kChart" width="320" height="110"></canvas>
+                <div class="k-metric-txt" id="kMetricTxt"></div><div class="k-metric-hint" id="kMetricHint"></div></div>
+            </div>
+            <div class="k-sub" id="kThinkInfo"></div></div>
         </div>
       </section>
 
@@ -217,6 +340,8 @@
     } catch (e) { $('kMsg').textContent = 'Kamera konnte nicht gestartet werden: ' + e.message; }
   }
   function close() {
+    // Laufende CLIPasso-Skizze abbrechen, sonst rechnet der Server minutenlang weiter
+    if (K.task) ki.api(`/api/task/${K.task}/cancel`, {}).catch(() => {});
     clearInterval(K.faceTimer); K.faceTimer = null;
     clearInterval(K.plotTimer); K.plotTimer = null;
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -308,8 +433,21 @@
     items.forEach(li => li.className = '');
     let k = 0;
     const anim = setInterval(() => { if (k < items.length) { items.forEach((li, i) => li.className = i < k ? 'done' : i === k ? 'on' : ''); k++; } }, 450);
+    const sk = $('kSketch');
+    $('kLive').hidden = true; $('kThinkInfo').textContent = ''; $('kPipe').hidden = false;
+    $('kMetricHint').textContent = METRIC_HINT;
+    const sketchText = sketchProgress();
     try {
-      const res = await compute(dataURL);
+      const res = await compute(dataURL, st => {
+        // CLIPasso: die Skizze entsteht live auf dem Bildschirm
+        if (K.step !== 'think') return;
+        $('kLive').hidden = false;
+        $('kPipe').hidden = true;                 // die Schritte des Stiftheben-Porträts passen hier nicht
+        drawSketch(sk, st);
+        drawMetric($('kChart'), st.metrics, KIOSK_COLORS);
+        $('kMetricTxt').innerHTML = metricHTML(st.metrics, KIOSK_COLORS);
+        $('kThinkInfo').textContent = sketchText(st);
+      });
       clearInterval(anim);
       items.forEach(li => li.className = 'done');
       await sleep(300);
@@ -332,12 +470,12 @@
       <button class="k-var" data-i="${i}">
         <img src="${v.preview}" alt="Variante ${i + 1}">
         <b>${names[i] || 'Variante ' + (i + 1)}</b>
-        <span>${v.points.toLocaleString('de')} Punkte · ${fmtMin(app.estimateCard(cardItems(v, res)))} zeichnen</span>
+        <span>${amount(v)} · ${fmtMin(app.estimateCard(cardItems(v, res)))} zeichnen</span>
       </button>`).join('');
     $('kVariants').querySelectorAll('.k-var').forEach(b => b.addEventListener('click', () => {
       const v = res.variants[+b.dataset.i];
       if (app.jobActive()) { app.toast('Der Plotter zeichnet gerade noch', true); return; }
-      const label = K.upload ? `Nr. ${K.upload.code}${K.upload.name ? ' ' + K.upload.name : ''}` : `Selfie (${v.points} Punkte)`;
+      const label = K.upload ? `Nr. ${K.upload.code}${K.upload.name ? ' ' + K.upload.name : ''}` : `Selfie (${amount(v)})`;
       K.variantName = names[+b.dataset.i] || '';
       if (placeOnCard(v, res, label)) { K.variant = v; go('plot'); }
     }));
@@ -601,6 +739,7 @@
   /* ================================================================ Start */
 
   $('olStyle').addEventListener('change', updatePortraitControls);
+  $('olRefine').addEventListener('change', updatePortraitControls);
   updatePortraitControls();
   buildKiosk();
   $('btnKiosk').addEventListener('click', open);

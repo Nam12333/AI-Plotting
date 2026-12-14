@@ -138,6 +138,8 @@
           <label style="margin-top:8px">Stil<select id="olStyle" data-keep>
             <option value="features">Gesichtszüge (Konturen als Linien) – empfohlen</option>
             <option value="penlift">Porträt mit Stiftheben</option>
+            <option value="clipasso_draft">Porträt + CLIPasso-Verfeinerung – nur mit Grafikkarte, ca. 1–2 min</option>
+            <option value="clipasso">Freie Skizze (CLIPasso) – nur mit Grafikkarte, ca. 1–3 min</option>
             <option value="classic">Punkte-Labyrinth (klassische TSP-Art)</option>
           </select></label>
           <div class="row2">
@@ -150,7 +152,9 @@
           </div>
           <label class="check"><input type="checkbox" id="olBg" checked data-keep> Hintergrund entfernen</label>
           <label class="check"><input type="checkbox" id="olSmooth" data-keep> Weiche Kurven (mehr Befehle, etwas langsamer)</label>
-          <label style="margin-top:8px">Gruß auf der Karte (leer = keiner)<input type="text" id="olGreeting" value="KI-Con 2026" data-keep></label>
+          <label class="check"><input type="checkbox" id="olRefine" data-keep> Verbesserungsschleife (nur Stiftheben, rechnet ca. 15 s länger)</label>
+          <label>Max. Plotzeit Porträt in min, ohne Gruß (leer = wie Entwurf)<input type="number" id="olMaxMin" min="0.5" step="0.5" placeholder="wie Entwurf" data-keep></label>
+          <label style="margin-top:8px">Gruß auf der Karte (leer = keiner)<input type="text" id="olGreeting" value="KI-CON 2027" data-keep></label>
           <div class="sd-grid ol-grid" id="olGrid"></div>
           <div class="hint" id="olInfo"></div>
         </details>

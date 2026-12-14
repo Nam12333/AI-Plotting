@@ -22,7 +22,7 @@ import torch
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -45,10 +45,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 
 @app.middleware("http")
-async def hide_ki_folder(request: Request, call_next):
-    # Der KI-Ordner (venv, Modelle, Quelltext) wird nicht als Webseite ausgeliefert
-    if request.url.path.startswith("/ki/"):
-        return JSONResponse({"detail": "Not Found"}, status_code=404)
+async def protect_api(request: Request, call_next):
     # Zugangsschlüssel für /api (nur wenn der Server von außen erreichbar ist, siehe --host)
     if TOKEN and request.url.path.startswith("/api/") and request.method != "OPTIONS" and not _is_local(request):
         sent = request.headers.get("x-plotlet-token", "")
@@ -235,6 +232,13 @@ class OneLineReq(BaseModel):
     smooth: int = 0                # Chaikin-Glättung (0 = eckig, 1 = weicher, mehr Befehle)
     iters: int = 30
     seed: int = 0
+    # Verbesserungsschleife (nur style="penlift", Standard aus): Rechenzeit-/Versuchslimit, Plotzeit-Limit in Minuten
+    # (leer = nicht länger als der Entwurf) und die Plotter-Einstellungen der App für die Zeitschätzung
+    refine: bool = False
+    refine_seconds: float = 15.0
+    refine_iters: int = 3000
+    max_plot_min: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    plotter: Optional[dict] = None
 
 
 @app.post("/api/oneline")
@@ -250,7 +254,10 @@ def one_line(req: OneLineReq):
                          style=req.style if req.style in ("features", "classic", "penlift") else "features",
                          pen_mm=float(np.clip(req.pen_mm, 0.05, 3)),
                          height_mm=req.height_mm if req.width_mm is not None else float(np.clip(req.height_mm, 10, 400)),
-                         width_mm=req.width_mm)
+                         width_mm=req.width_mm, refine=bool(req.refine),
+                         refine_seconds=float(np.clip(req.refine_seconds, 0.5, 120)),
+                         refine_iters=int(np.clip(req.refine_iters, 1, 100000)),
+                         max_plot_min=req.max_plot_min, plotter=req.plotter)
         r["ms"] = round((time.time() - t0) * 1000)
         return r
     except Exception as e:
@@ -387,15 +394,70 @@ def start_clipdraw(req: ClipReq):
     return {"id": t["id"]}
 
 
+# --------------------------------------------------------------------------- CLIPasso-Porträt (Hintergrund-Aufgabe)
+
+class ClipassoReq(BaseModel):
+    image: str
+    strokes: int = 64
+    iterations: int = 2000
+    pen_mm: float = 0.5
+    height_mm: float = 87.0
+    width_mm: Optional[float] = Field(default=None, ge=1, allow_inf_nan=False)
+    remove_bg: bool = True
+    seed: int = 0
+    start: str = "saliency"        # saliency = freie Skizze · draft = Porträt mit Stiftheben verfeinern
+    paper: bool = False            # True = Grundverfahren aus dem Paper ohne Verbesserungen (Vergleich)
+
+
+@app.post("/api/clipasso")
+def start_clipasso(req: ClipassoReq):
+    """Porträt als CLIPasso-Skizze. Fortschritt und Zwischenstände über /api/task/<id>, Ergebnis dort unter
+    "result" (gleiches Format wie /api/oneline)."""
+    global _task
+    if DEVICE.type != "cuda":
+        raise HTTPException(400, "CLIPasso braucht eine NVIDIA-Grafikkarte (auf der CPU dauert eine Skizze Stunden).")
+    with _task_lock:
+        if _task and _task["status"] == "running":
+            raise HTTPException(409, "Es läuft bereits eine Berechnung – erst abbrechen oder warten.")
+        img = vision.limit_size(vision.decode_image(req.image), 2000)
+        iters = int(np.clip(req.iterations, 50, 5000))
+        t = {"id": uuid.uuid4().hex[:10], "status": "running", "stage": "Starte …", "iter": 0, "total": iters,
+             "polys": None, "error": None, "cancel": False, "t0": time.time(), "result": None}
+        _task = t
+
+    def work():
+        try:
+            import clipasso
+            t["result"] = clipasso.make(img, DEVICE, strokes=int(np.clip(req.strokes, 4, 256)), iters=iters,
+                                        pen_mm=float(np.clip(req.pen_mm, 0.05, 3)), height_mm=req.height_mm,
+                                        width_mm=req.width_mm, remove_bg=req.remove_bg, seed=req.seed,
+                                        start=req.start if req.start in ("saliency", "draft") else "saliency",
+                                        paper=bool(req.paper), progress=t.update, cancelled=lambda: t["cancel"])
+            t["status"] = "cancelled" if t["cancel"] else "done"
+        except Exception as e:
+            traceback.print_exc()
+            t["error"] = str(e) or e.__class__.__name__
+            t["status"] = "error"
+        finally:
+            t["seconds"] = round(time.time() - t["t0"], 1)
+            torch.cuda.empty_cache()
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"id": t["id"]}
+
+
 @app.get("/api/task/{tid}")
 def task_status(tid: str, since: int = -1):
     t = _task
     if not t or t["id"] != tid:
         raise HTTPException(404, "Aufgabe nicht gefunden")
-    out = {k: t.get(k) for k in ("id", "status", "stage", "iter", "total", "score", "loss", "size", "error", "seconds")}
+    out = {k: t.get(k) for k in ("id", "status", "stage", "iter", "total", "score", "loss", "size", "error", "seconds",
+                                 "w", "h", "metrics")}
     out["elapsed"] = round(time.time() - t["t0"], 1)
     if t.get("iter", 0) != since or t["status"] != "running":
         out["polys"] = t.get("polys")
+    if t["status"] != "running" and t.get("result"):
+        out["result"] = t["result"]
     return out
 
 
@@ -444,7 +506,20 @@ def check(req: CheckReq):
 
 # --------------------------------------------------------------------------- Web-App
 
-app.mount("/", StaticFiles(directory=str(APP_DIR), html=True), name="app")
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/index.html", methods=["GET", "HEAD"], include_in_schema=False)
+def app_index():
+    return FileResponse(APP_DIR / "index.html")
+
+
+@app.api_route("/beamer.html", methods=["GET", "HEAD"], include_in_schema=False)
+def beamer():
+    return FileResponse(APP_DIR / "beamer.html")
+
+
+# Nur öffentliche Verzeichnisse freigeben. Neben der Web-App liegen lokale Betriebsdaten.
+for public_dir in ("css", "js", "docs"):
+    app.mount(f"/{public_dir}", StaticFiles(directory=APP_DIR / public_dir, html=True), name=public_dir)
 
 
 def main():
